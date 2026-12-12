@@ -1,0 +1,1009 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Archive,
+  BookOpen,
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  MoreHorizontal,
+  Pause,
+  Plane,
+  Plus,
+  Snowflake,
+  Timer,
+  Undo2,
+  ArrowLeftRight,
+} from 'lucide-react';
+import {
+  CellShape,
+  CheckmarkStyle,
+  HabitEntry,
+  MOOD_OPTIONS,
+  PreferencesMap,
+  TimeOfDay,
+  Tracker,
+} from '../types/etcha';
+import { useTheme } from '../theme/ThemeProvider';
+import { accentOnSurface, contrastOn, rgba } from '../theme/contrast';
+import {
+  addDays,
+  computeTrackerMetrics,
+  formatDateKey,
+  getEffectiveTodayDate,
+  getStartOfWeek,
+  isDateInVacation,
+  isFrozenOnDate,
+  isScheduledOnDate,
+  isTrackerPausedOnDate,
+  pad2,
+  parseDateKey,
+  parseMoodFromNotes,
+} from '../utils/habits';
+import { CalendarCell } from './CalendarCell';
+
+interface HomeViewProps {
+  trackers: Tracker[];
+  archivedCount: number;
+  entries: HabitEntry[];
+  prefs: PreferencesMap;
+  selectedTracker: Tracker | null;
+  onSelectTracker: (id: string) => void;
+  onReorderTracker: (id: string, dir: -1 | 1) => void;
+  onQuickCheckIn: (tracker: Tracker, moodOverride?: string | null) => void;
+  onOpenDayDetail: (tracker: Tracker, dateString: string) => void;
+  onOpenHabitEditor: (tracker?: Tracker | null) => void;
+  onOpenArchived: () => void;
+  onOpenJournal: (dateString: string) => void;
+  onOpenFocusTimer: () => void;
+  onOpenSupporterVault: () => void;
+  onToggleSupporterBadge: () => void;
+  onClearDemo: () => void;
+  onDismissDemoBanner: () => void;
+  onSelectMoodToday: (emoji: string) => void;
+  undoBanner: { trackerTitle: string; dateString: string } | null;
+  onUndoLastCheckIn: () => void;
+}
+
+const TIME_FILTERS: { id: 'all' | TimeOfDay; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'morning', label: 'Morning' },
+  { id: 'afternoon', label: 'Afternoon' },
+  { id: 'evening', label: 'Evening' },
+  { id: 'anytime', label: 'Anytime' },
+];
+
+const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  trackers,
+  archivedCount,
+  entries,
+  prefs,
+  selectedTracker,
+  onSelectTracker,
+  onReorderTracker,
+  onQuickCheckIn,
+  onOpenDayDetail,
+  onOpenHabitEditor,
+  onOpenArchived,
+  onOpenJournal,
+  onOpenFocusTimer,
+  onOpenSupporterVault,
+  onToggleSupporterBadge,
+  onClearDemo,
+  onDismissDemoBanner,
+  onSelectMoodToday,
+  undoBanner,
+  onUndoLastCheckIn,
+}) => {
+  const { theme, accentSafe, onPrimary } = useTheme();
+  const [timeFilter, setTimeFilter] = useState<'all' | TimeOfDay>('all');
+  const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');
+  const [showMonthPicker, setShowMonthPicker] = useState(false);
+
+  const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+  const todayStr = getEffectiveTodayDate(rollover);
+  const todayDateObj = parseDateKey(todayStr);
+
+  const [viewYear, setViewYear] = useState(todayDateObj.getFullYear());
+  const [viewMonth, setViewMonth] = useState(todayDateObj.getMonth());
+
+  const activeTrackers = useMemo(
+    () => trackers.filter((t) => !t.isArchived).sort((a, b) => a.sortOrder - b.sortOrder),
+    [trackers]
+  );
+
+  const filteredTrackers = useMemo(() => {
+    if (timeFilter === 'all') return activeTrackers;
+    return activeTrackers.filter((t) => t.timeOfDay === timeFilter);
+  }, [activeTrackers, timeFilter]);
+
+  const showDemoBanner =
+    prefs.demo_banner_dismissed !== 'true' &&
+    activeTrackers.some((t) => t.id === 'sample_mindful');
+
+  const isSupporter = prefs.is_supporter === 'true';
+  const supporterBadgeEnabled = prefs.supporter_badge_enabled !== 'true' ? false : true;
+  const vaultFreezes = parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
+
+  const current = selectedTracker ?? activeTrackers[0] ?? null;
+
+  const habitAccent = useMemo(() => {
+    if (!current?.accentColor) return theme.primary;
+    return current.accentColor;
+  }, [current, theme.primary]);
+
+  const habitAccentSafe = useMemo(
+    () => accentOnSurface(habitAccent, theme.card, theme.textPrimary, 4.5),
+    [habitAccent, theme.card, theme.textPrimary]
+  );
+
+  const currentMetrics = useMemo(() => {
+    if (!current) return null;
+    return computeTrackerMetrics(current, entries, prefs);
+  }, [current, entries, prefs]);
+
+  // Routine Queue summary for today
+  const routineQueue = useMemo(() => {
+    const list = activeTrackers.map((t) => {
+      const m = computeTrackerMetrics(t, entries, prefs);
+      const scheduled = isScheduledOnDate(t, todayStr);
+      const paused = isTrackerPausedOnDate(t, todayStr);
+      const vacation = isDateInVacation(todayStr, prefs);
+      return { tracker: t, metrics: m, scheduled, paused, vacation };
+    });
+    const scheduledItems = list.filter((item) => item.scheduled && !item.paused && !item.vacation);
+    const completedCount = scheduledItems.filter((item) =>
+      item.tracker.type === 'bad'
+        ? item.metrics.todayCount === 0
+        : item.metrics.isCompletedToday
+    ).length;
+    return { list, completedCount, totalScheduled: scheduledItems.length };
+  }, [activeTrackers, entries, prefs, todayStr]);
+
+  // Today entry for current habit
+  const currentTodayEntry = useMemo(() => {
+    if (!current) return null;
+    return (
+      entries.find(
+        (e) => e.trackerId === current.id && e.dateString === todayStr
+      ) ?? null
+    );
+  }, [current, entries, todayStr]);
+
+  const currentTodayMood = useMemo(
+    () => parseMoodFromNotes(currentTodayEntry?.notes).mood,
+    [currentTodayEntry]
+  );
+
+  // Calendar grid generation
+  const calendarDays = useMemo(() => {
+    if (!current) return { days: [], monthCount: 0, title: '' };
+
+    const entryMap = new Map<string, HabitEntry>();
+    for (const e of entries) {
+      if (e.trackerId === current.id) {
+        entryMap.set(e.dateString, e);
+      }
+    }
+
+    if (calendarMode === 'week') {
+      const weekStart = getStartOfWeek(todayStr);
+      const days = Array.from({ length: 7 }, (_, i) => {
+        const ds = addDays(weekStart, i);
+        const d = parseDateKey(ds);
+        const entry = entryMap.get(ds);
+        const parsed = parseMoodFromNotes(entry?.notes);
+        return {
+          dateString: ds,
+          dayNum: d.getDate(),
+          count: entry?.count ?? 0,
+          moodEmoji: parsed.mood,
+          hasNotes: Boolean(parsed.text.trim()),
+          isFuture: ds > todayStr,
+          isToday: ds === todayStr,
+        };
+      });
+      const monthCount = days.filter((d) => d.count > 0).length;
+      const startD = parseDateKey(weekStart);
+      const endD = parseDateKey(addDays(weekStart, 6));
+      const title = `${startD.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      })} – ${endD.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      })}`;
+      return { days, monthCount, title, leadingBlanks: 0 };
+    }
+
+    const firstDay = new Date(viewYear, viewMonth, 1);
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    // Monday = 0 ... Sunday = 6
+    const jsDow = firstDay.getDay();
+    const leadingBlanks = jsDow === 0 ? 6 : jsDow - 1;
+    const prefix = `${viewYear}-${pad2(viewMonth + 1)}`;
+
+    let monthCount = 0;
+    const days = Array.from({ length: daysInMonth }, (_, i) => {
+      const dayNum = i + 1;
+      const ds = `${prefix}-${pad2(dayNum)}`;
+      const entry = entryMap.get(ds);
+      const count = entry?.count ?? 0;
+      if (count > 0) monthCount++;
+      const parsed = parseMoodFromNotes(entry?.notes);
+      return {
+        dateString: ds,
+        dayNum,
+        count,
+        moodEmoji: parsed.mood,
+        hasNotes: Boolean(parsed.text.trim()),
+        isFuture: ds > todayStr,
+        isToday: ds === todayStr,
+      };
+    });
+
+    const title = firstDay.toLocaleDateString(undefined, {
+      month: 'long',
+      year: 'numeric',
+    });
+    return { days, monthCount, title, leadingBlanks };
+  }, [current, entries, calendarMode, viewYear, viewMonth, todayStr]);
+
+  const shiftMonth = (delta: number) => {
+    const next = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(next.getFullYear());
+    setViewMonth(next.getMonth());
+  };
+
+  const handleToggleQuickCell = async (dateString: string) => {
+    if (!current) return;
+    const existing = entries.find(
+      (e) => e.trackerId === current.id && e.dateString === dateString
+    );
+    if (existing && existing.count > 0) {
+      onOpenDayDetail(current, dateString);
+    } else {
+      onQuickCheckIn(current, null);
+    }
+  };
+
+  if (!current || !currentMetrics) {
+    return (
+      <div className="mx-auto max-w-2xl py-12 text-center">
+        <div className="rounded-3xl p-8 glass-card">
+          <p className="text-3xl">🌱</p>
+          <h2 className="mt-3 text-xl font-bold" style={{ color: theme.textPrimary }}>
+            No Active Habits Yet
+          </h2>
+          <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
+            Create your first daily routine or habit to start building streaks.
+          </p>
+          <button
+            onClick={() => onOpenHabitEditor(null)}
+            className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold"
+            style={{ backgroundColor: theme.primary, color: onPrimary }}
+          >
+            <Plus className="h-4 w-4" />
+            Create First Habit
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const todayFrozen = isFrozenOnDate(todayStr, prefs);
+  const todayVacation = isDateInVacation(todayStr, prefs);
+  const todayPaused = isTrackerPausedOnDate(current, todayStr);
+  const cellShape = (prefs.calendar_cell_shape || 'rounded_square') as CellShape;
+  const checkmarkStyle = (prefs.checkmark_style || 'tick') as CheckmarkStyle;
+
+  const isTargetReached =
+    current.type === 'bad'
+      ? currentMetrics.todayCount > 0
+      : currentMetrics.todayCount >= current.targetCount;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5">
+      {/* Dismissible Demo Banner */}
+      {showDemoBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 glass-elevated">
+          <div className="flex min-w-0 items-center gap-2.5 text-sm">
+            <span className="text-lg">🌱</span>
+            <p className="truncate font-medium" style={{ color: theme.textPrimary }}>
+              Exploring Etcha with 45 days of sample Morning Walk data.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClearDemo}
+              className="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                backgroundColor: rgba(theme.primary, 0.14),
+                color: accentSafe,
+              }}
+            >
+              Clear Demo
+            </button>
+            <button
+              onClick={onDismissDemoBanner}
+              className="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-medium glass-subtle"
+              style={{ color: theme.textSecondary }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Undo Snackbar */}
+      {undoBanner && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 glass-elevated">
+          <span className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+            Logged {undoBanner.trackerTitle} for today
+          </span>
+          <button
+            onClick={onUndoLastCheckIn}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+            style={{ backgroundColor: theme.primary, color: onPrimary }}
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            Undo
+          </button>
+        </div>
+      )}
+
+      {/* Header Row */}
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            onClick={() => onOpenHabitEditor(current)}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl transition-transform active:scale-95 glass-elevated"
+            title="Edit habit settings"
+          >
+            {current.icon}
+          </button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1
+                className="truncate text-xl font-bold tracking-tight sm:text-2xl"
+                style={{ color: theme.textPrimary }}
+              >
+                {current.title}
+              </h1>
+              <button
+                onClick={
+                  isSupporter ? onToggleSupporterBadge : onOpenSupporterVault
+                }
+                title={
+                  isSupporter
+                    ? 'Toggle supporter emblem'
+                    : 'Open Supporter & Freeze Vault'
+                }
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm transition-transform active:scale-90 glass-subtle"
+              >
+                {isSupporter && supporterBadgeEnabled ? '💎' : '✨'}
+              </button>
+            </div>
+            <div
+              className="flex items-center gap-2 text-xs"
+              style={{ color: theme.textSecondary }}
+            >
+              <span className="capitalize">
+                {current.frequencyType.replace('_', ' ')}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {current.type === 'bad'
+                  ? 'Avoidance tracker'
+                  : `${current.targetCount}× target`}
+              </span>
+              {todayFrozen && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-sky-500 font-semibold">
+                    <Snowflake className="h-3 w-3" /> Streak Frozen
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onOpenSupporterVault}
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold tabular-nums glass-elevated"
+            style={{ color: theme.textPrimary }}
+            title="Streak Freeze Vault"
+          >
+            <Flame className="h-4 w-4" style={{ color: habitAccentSafe }} />
+            <span>{currentMetrics.currentStreak}</span>
+            <span className="opacity-60">·</span>
+            <Snowflake className="h-3.5 w-3.5 text-sky-500" />
+            <span>{vaultFreezes}</span>
+          </button>
+
+          <button
+            onClick={onOpenFocusTimer}
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold glass-elevated"
+            style={{ color: theme.textPrimary }}
+          >
+            <Timer className="h-4 w-4" style={{ color: accentSafe }} />
+            <span className="hidden sm:inline">Focus</span>
+          </button>
+
+          <button
+            onClick={() => onQuickCheckIn(current, null)}
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold shadow-sm transition-transform active:scale-95"
+            style={{
+              backgroundColor: habitAccent,
+              color: contrastOn(habitAccent),
+            }}
+          >
+            <span>+1 Check-In</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Two-Pane Responsive Body */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        {/* LEFT PANE: Switcher + Today's Routine Queue + Today Status */}
+        <div className="space-y-5 lg:col-span-5">
+          {/* Habit Switcher Bar */}
+          <section className="rounded-3xl p-4 glass-card space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl p-1 glass-subtle">
+                {TIME_FILTERS.map((tf) => {
+                  const active = timeFilter === tf.id;
+                  return (
+                    <button
+                      key={tf.id}
+                      onClick={() => setTimeFilter(tf.id)}
+                      className="min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap"
+                      style={{
+                        backgroundColor: active ? theme.primary : 'transparent',
+                        color: active ? onPrimary : theme.textSecondary,
+                      }}
+                    >
+                      {tf.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {archivedCount > 0 && (
+                <button
+                  onClick={onOpenArchived}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium glass-subtle"
+                  style={{ color: theme.textSecondary }}
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  <span className="tabular-nums">{archivedCount}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {filteredTrackers.map((t, idx) => {
+                const selected = t.id === current.id;
+                const tAccent = t.accentColor || theme.primary;
+                return (
+                  <div
+                    key={t.id}
+                    className="group relative flex shrink-0 items-center rounded-2xl transition-all"
+                    style={{
+                      backgroundColor: selected
+                        ? tAccent
+                        : rgba(theme.border, theme.isDark ? 0.14 : 0.06),
+                      color: selected ? contrastOn(tAccent) : theme.textPrimary,
+                      border: `1px solid ${
+                        selected ? tAccent : rgba(theme.border, 0.16)
+                      }`,
+                    }}
+                  >
+                    <button
+                      onClick={() => onSelectTracker(t.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        onOpenHabitEditor(t);
+                      }}
+                      className="flex min-h-[40px] items-center gap-1.5 pl-3 pr-2 py-1.5 text-xs font-semibold whitespace-nowrap"
+                    >
+                      <span>{t.icon}</span>
+                      <span className="max-w-[110px] truncate">{t.title}</span>
+                    </button>
+
+                    {selected && (
+                      <div className="flex items-center pr-1.5 gap-0.5">
+                        {idx > 0 && (
+                          <button
+                            onClick={() => onReorderTracker(t.id, -1)}
+                            title="Move left"
+                            className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {idx < filteredTrackers.length - 1 && (
+                          <button
+                            onClick={() => onReorderTracker(t.id, 1)}
+                            title="Move right"
+                            className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          onClick={() => onOpenHabitEditor(t)}
+                          title="Habit settings"
+                          className="flex h-6 w-6 items-center justify-center rounded-lg opacity-85 hover:opacity-100"
+                        >
+                          <MoreHorizontal className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <button
+                onClick={() => onOpenHabitEditor(null)}
+                className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-2xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
+                style={{ color: accentSafe }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Habit</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Today Status Card */}
+          <section className="rounded-3xl p-5 glass-elevated space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                  {current.type === 'bad'
+                    ? 'Clean streak'
+                    : current.type === 'misc'
+                    ? 'Total logged'
+                    : current.frequencyType === 'weekly_quota'
+                    ? 'Weekly streak'
+                    : 'Active streak'}
+                </p>
+                <div className="mt-1 flex items-baseline gap-2.5">
+                  <span
+                    className="text-4xl font-bold tracking-tight tabular-nums"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    {current.type === 'misc'
+                      ? currentMetrics.totalCount
+                      : currentMetrics.currentStreak}
+                  </span>
+                  <span className="text-sm font-medium" style={{ color: theme.textSecondary }}>
+                    {current.type === 'misc'
+                      ? 'entries'
+                      : current.frequencyType === 'weekly_quota'
+                      ? currentMetrics.currentStreak === 1
+                        ? 'week'
+                        : 'weeks'
+                      : currentMetrics.currentStreak === 1
+                      ? 'day'
+                      : 'days'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs tabular-nums" style={{ color: theme.textSecondary }}>
+                  Best: {currentMetrics.bestStreak}{' '}
+                  {current.frequencyType === 'weekly_quota' ? 'wks' : 'days'} · Total:{' '}
+                  {currentMetrics.totalCount}
+                </p>
+              </div>
+
+              <div className="text-right">
+                <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                  Habit Strength
+                </p>
+                <p
+                  className="mt-0.5 text-lg font-bold tabular-nums"
+                  style={{ color: habitAccentSafe }}
+                >
+                  {currentMetrics.strengthScore}% · {currentMetrics.strengthLabel}
+                </p>
+                <div className="mt-1.5 h-2 w-28 overflow-hidden rounded-full glass-subtle">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${currentMetrics.strengthScore}%`,
+                      backgroundColor: habitAccent,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Pause / Vacation notice if applicable */}
+            {(todayVacation || todayPaused) && (
+              <div
+                className="flex items-center gap-2 rounded-2xl px-3 py-2 text-xs font-medium glass-subtle"
+                style={{ color: theme.textSecondary }}
+              >
+                {todayVacation ? (
+                  <>
+                    <Plane className="h-3.5 w-3.5" />
+                    <span>Vacation Mode active — streaks are protected.</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5" />
+                    <span>Paused until {current.pausedUntilDate}.</span>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Quick Mood Selector */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                Today&apos;s mood
+              </p>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {MOOD_OPTIONS.map((m) => {
+                  const selected = currentTodayMood === m.emoji;
+                  return (
+                    <button
+                      key={m.emoji}
+                      onClick={() => onSelectMoodToday(m.emoji)}
+                      className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all"
+                      style={{
+                        backgroundColor: selected
+                          ? rgba(habitAccent, 0.18)
+                          : rgba(theme.border, theme.isDark ? 0.12 : 0.05),
+                        border: `1px solid ${
+                          selected ? habitAccent : rgba(theme.border, 0.14)
+                        }`,
+                        color: theme.textPrimary,
+                      }}
+                    >
+                      <span>{m.emoji}</span>
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Primary Actions Row */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <button
+                onClick={() => onQuickCheckIn(current, null)}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-sm transition-transform active:scale-[0.98] sm:col-span-1"
+                style={{
+                  backgroundColor: habitAccent,
+                  color: contrastOn(habitAccent),
+                }}
+              >
+                <span>
+                  {current.type === 'bad'
+                    ? 'Log Relapse'
+                    : isTargetReached
+                    ? `Done (${currentMetrics.todayCount}/${current.targetCount})`
+                    : current.targetCount > 1
+                    ? `Check In (${currentMetrics.todayCount}/${current.targetCount})`
+                    : 'Check In'}
+                </span>
+              </button>
+
+              <button
+                onClick={() => onOpenJournal(todayStr)}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium glass-subtle"
+                style={{ color: theme.textPrimary }}
+              >
+                <BookOpen className="h-4 w-4" style={{ color: accentSafe }} />
+                <span>Daily Journal</span>
+              </button>
+
+              <button
+                onClick={onOpenFocusTimer}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium glass-subtle"
+                style={{ color: theme.textPrimary }}
+              >
+                <Timer className="h-4 w-4" style={{ color: accentSafe }} />
+                <span>Start Focus</span>
+              </button>
+            </div>
+          </section>
+
+          {/* UnifiedTodayDashboardCard: Today's Routine Queue */}
+          <section className="rounded-3xl p-4 glass-card space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
+                  Today&apos;s Routine Queue
+                </h2>
+                <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
+                  {routineQueue.completedCount}/{routineQueue.totalScheduled} completed today
+                </p>
+              </div>
+              <span
+                className="text-xs font-semibold tabular-nums"
+                style={{ color: accentSafe }}
+              >
+                {routineQueue.totalScheduled > 0
+                  ? `${Math.round(
+                      (routineQueue.completedCount / routineQueue.totalScheduled) * 100
+                    )}%`
+                  : '100%'}
+              </span>
+            </div>
+
+            <div className="divide-y" style={{ borderColor: rgba(theme.border, 0.12) }}>
+              {routineQueue.list.map(({ tracker, metrics, scheduled, paused, vacation }) => {
+                const tAccent = tracker.accentColor || theme.primary;
+                const isDone =
+                  tracker.type === 'bad'
+                    ? metrics.todayCount === 0
+                    : metrics.isCompletedToday;
+
+                return (
+                  <div
+                    key={tracker.id}
+                    className="flex min-h-[56px] items-center justify-between gap-3 py-2.5"
+                    style={{ borderColor: rgba(theme.border, 0.1) }}
+                  >
+                    <button
+                      onClick={() => onOpenDayDetail(tracker, todayStr)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <span
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
+                        style={{
+                          backgroundColor: rgba(tAccent, isDone ? 0.18 : 0.08),
+                        }}
+                      >
+                        {tracker.icon}
+                      </span>
+                      <div className="min-w-0">
+                        <p
+                          className="truncate text-sm font-semibold"
+                          style={{ color: theme.textPrimary }}
+                        >
+                          {tracker.title}
+                        </p>
+                        <div
+                          className="flex items-center gap-1.5 text-xs tabular-nums"
+                          style={{ color: theme.textSecondary }}
+                        >
+                          {tracker.frequencyType === 'weekly_quota' ? (
+                            <span>
+                              {metrics.weeklyProgress}/{metrics.weeklyTarget} this wk
+                            </span>
+                          ) : tracker.type === 'bad' ? (
+                            <span>{metrics.cleanDays}d clean</span>
+                          ) : (
+                            <span>{metrics.currentStreak}d streak</span>
+                          )}
+                          {(paused || vacation) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{vacation ? 'Vacation' : 'Paused'}</span>
+                            </>
+                          )}
+                          {!scheduled && !paused && !vacation && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Rest day</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => onQuickCheckIn(tracker, null)}
+                      className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums transition-transform active:scale-95"
+                      style={{
+                        backgroundColor:
+                          tracker.type !== 'bad' && isDone
+                            ? tAccent
+                            : rgba(theme.border, theme.isDark ? 0.16 : 0.08),
+                        color:
+                          tracker.type !== 'bad' && isDone
+                            ? contrastOn(tAccent)
+                            : theme.textPrimary,
+                      }}
+                    >
+                      {tracker.type === 'bad'
+                        ? metrics.todayCount > 0
+                          ? `${metrics.todayCount}×`
+                          : 'Clean'
+                        : tracker.targetCount > 1
+                        ? `${metrics.todayCount}/${tracker.targetCount}`
+                        : isDone
+                        ? '✓'
+                        : '+1'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        {/* RIGHT PANE: Interactive Monthly / Week Calendar */}
+        <section className="rounded-3xl p-5 glass-card space-y-4 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {calendarMode === 'month' && (
+                <button
+                  onClick={() => shiftMonth(-1)}
+                  aria-label="Previous month"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                  style={{ color: theme.textPrimary }}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              )}
+
+              <button
+                onClick={() => calendarMode === 'month' && setShowMonthPicker(true)}
+                className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-left glass-elevated"
+                style={{ color: theme.textPrimary }}
+              >
+                <CalendarIcon className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                <span className="text-sm font-bold">{calendarDays.title}</span>
+              </button>
+
+              {calendarMode === 'month' && (
+                <button
+                  onClick={() => shiftMonth(1)}
+                  aria-label="Next month"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                  style={{ color: theme.textPrimary }}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span
+                className="text-xs font-medium tabular-nums"
+                style={{ color: theme.textSecondary }}
+              >
+                {calendarDays.monthCount} logged
+              </span>
+              <button
+                onClick={() =>
+                  setCalendarMode((m) => (m === 'month' ? 'week' : 'month'))
+                }
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold glass-subtle"
+                style={{ color: theme.textPrimary }}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span>{calendarMode === 'month' ? 'Week' : 'Month'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Weekday Headers */}
+          <div className="grid grid-cols-7 gap-2 text-center">
+            {WEEKDAY_HEADERS.map((d) => (
+              <div
+                key={d}
+                className="py-1 text-xs font-semibold"
+                style={{ color: theme.textSecondary }}
+              >
+                {d}
+              </div>
+            ))}
+          </div>
+
+          {/* Calendar Grid */}
+          <div className="grid grid-cols-7 gap-2">
+            {Array.from({ length: calendarDays.leadingBlanks ?? 0 }).map((_, idx) => (
+              <div key={`blank_${idx}`} aria-hidden="true" />
+            ))}
+            {calendarDays.days.map((day) => (
+              <CalendarCell
+                key={day.dateString}
+                dayNum={day.dayNum}
+                dateString={day.dateString}
+                count={day.count}
+                targetCount={current.targetCount}
+                isToday={day.isToday}
+                isFuture={day.isFuture}
+                isScheduled={isScheduledOnDate(current, day.dateString)}
+                isFrozen={isFrozenOnDate(day.dateString, prefs)}
+                isVacation={isDateInVacation(day.dateString, prefs)}
+                isPaused={isTrackerPausedOnDate(current, day.dateString)}
+                isBadHabit={current.type === 'bad'}
+                moodEmoji={day.moodEmoji}
+                hasNotes={day.hasNotes}
+                habitAccent={habitAccent}
+                cellShape={cellShape}
+                checkmarkStyle={checkmarkStyle}
+                onClick={() => onOpenDayDetail(current, day.dateString)}
+                onQuickToggle={() => void handleToggleQuickCell(day.dateString)}
+              />
+            ))}
+          </div>
+
+          <p className="text-xs" style={{ color: theme.textSecondary }}>
+            Tap any day to edit count, mood, or journal notes. Long-press or right-click a cell for quick check-in.
+          </p>
+        </section>
+      </div>
+
+      {/* Month/Year Picker Modal */}
+      {showMonthPicker && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setShowMonthPicker(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl p-5 glass-modal space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <button
+                onClick={() => setViewYear((y) => y - 1)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-lg font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {viewYear}
+              </span>
+              <button
+                onClick={() => setViewYear((y) => y + 1)}
+                className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {Array.from({ length: 12 }, (_, mIdx) => {
+                const label = new Date(viewYear, mIdx, 1).toLocaleDateString(
+                  undefined,
+                  { month: 'short' }
+                );
+                const selected = mIdx === viewMonth;
+                return (
+                  <button
+                    key={mIdx}
+                    onClick={() => {
+                      setViewMonth(mIdx);
+                      setShowMonthPicker(false);
+                    }}
+                    className="min-h-[42px] rounded-xl text-sm font-semibold"
+                    style={{
+                      backgroundColor: selected ? theme.primary : 'transparent',
+                      color: selected ? onPrimary : theme.textPrimary,
+                      border: `1px solid ${rgba(theme.border, 0.18)}`,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={() => {
+                setViewYear(todayDateObj.getFullYear());
+                setViewMonth(todayDateObj.getMonth());
+                setShowMonthPicker(false);
+              }}
+              className="w-full rounded-2xl py-2.5 text-xs font-semibold glass-subtle"
+              style={{ color: accentSafe }}
+            >
+              Jump to Current Month
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

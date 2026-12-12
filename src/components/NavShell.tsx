@@ -1,0 +1,252 @@
+import React, { useState } from 'react';
+import {
+  BarChart3,
+  Clock,
+  Download,
+  Home,
+  Plus,
+  Settings,
+  Timer,
+  WifiOff,
+} from 'lucide-react';
+import { MainTab } from '../types/etcha';
+import { useTheme } from '../theme/ThemeProvider';
+import { rgba } from '../theme/contrast';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+
+interface NavShellProps {
+  activeTab: MainTab;
+  onSelectTab: (tab: MainTab) => void;
+  onNewHabit: () => void;
+  onOpenFocusTimer: () => void;
+  focusActive: boolean;
+  isSupporter: boolean;
+  supporterBadgeEnabled: boolean;
+  children: React.ReactNode;
+}
+
+const NAV_ITEMS: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { id: 'history', label: 'History', icon: Clock },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+export const NavShell: React.FC<NavShellProps> = ({
+  activeTab,
+  onSelectTab,
+  onNewHabit,
+  onOpenFocusTimer,
+  focusActive,
+  isSupporter,
+  supporterBadgeEnabled,
+  children,
+}) => {
+  const { theme, onPrimary, accentSafe } = useTheme();
+  const isOnline = useOnlineStatus();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  return (
+    <div className="relative z-10 min-h-screen w-full">
+      {/* Desktop Floating Left Navigation Rail (>= 768px) */}
+      <aside
+        aria-label="Primary Navigation"
+        className="fixed left-4 top-4 bottom-4 z-30 hidden w-20 flex-col items-center justify-between rounded-[28px] py-5 md:flex lg:w-56 lg:items-stretch lg:px-4 glass-dock"
+      >
+        <div className="flex flex-col gap-6">
+          {/* Brand */}
+          <div className="flex items-center justify-center gap-3 px-1 lg:justify-start">
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl font-bold text-lg shadow-sm"
+              style={{
+                backgroundColor: theme.primary,
+                color: onPrimary,
+              }}
+            >
+              E
+            </div>
+            <div className="hidden min-w-0 lg:block">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-lg font-bold tracking-tight" style={{ color: theme.textPrimary }}>
+                  Etcha
+                </span>
+                {isSupporter && supporterBadgeEnabled && (
+                  <span title="Supporter" aria-label="Supporter" className="text-sm">
+                    💎
+                  </span>
+                )}
+              </div>
+              <p className="truncate text-xs" style={{ color: theme.textSecondary }}>
+                Routine Studio
+              </p>
+            </div>
+          </div>
+
+          {/* Nav links */}
+          <nav className="flex flex-col gap-1.5">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  id={`rail_nav_${item.id}`}
+                  onClick={() => onSelectTab(item.id)}
+                  className="group flex min-h-[44px] items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all duration-150 lg:justify-start"
+                  style={{
+                    backgroundColor: active ? rgba(theme.primary, 0.14) : 'transparent',
+                    color: active ? accentSafe : theme.textSecondary,
+                  }}
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span className="hidden whitespace-nowrap lg:inline">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Rail Actions */}
+        <div className="flex flex-col gap-2.5 px-1">
+          <button
+            onClick={onOpenFocusTimer}
+            className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all lg:justify-start glass-subtle"
+            style={{
+              color: focusActive ? accentSafe : theme.textPrimary,
+            }}
+            title="Focus Timer"
+          >
+            <Timer className="h-5 w-5 shrink-0" />
+            <span className="hidden whitespace-nowrap lg:inline">
+              {focusActive ? 'Focus Running' : 'Focus Timer'}
+            </span>
+          </button>
+
+          {!isInstalled && (isInstallable || isIOS) && (
+            <button
+              onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
+              className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-medium transition-all lg:justify-start glass-subtle"
+              style={{ color: theme.textSecondary }}
+              title="Install Etcha App"
+            >
+              <Download className="h-4 w-4 shrink-0" />
+              <span className="hidden whitespace-nowrap lg:inline">Install App</span>
+            </button>
+          )}
+
+          <button
+            onClick={onNewHabit}
+            className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-semibold shadow-md transition-transform active:scale-[0.97]"
+            style={{
+              backgroundColor: theme.primary,
+              color: onPrimary,
+            }}
+            title="New Habit"
+          >
+            <Plus className="h-5 w-5 shrink-0" />
+            <span className="hidden whitespace-nowrap lg:inline">New Habit</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Container */}
+      <main className="mx-auto min-h-screen w-full px-4 pt-4 pb-32 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-64 lg:pr-8">
+        {!isOnline && (
+          <div
+            className="mb-3 flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-medium glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            <WifiOff className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
+            <span>Offline Mode — All habits and logs are saved locally on this device.</span>
+          </div>
+        )}
+        {children}
+      </main>
+
+      {/* Mobile Floating Primary + FAB & Liquid Glass Bottom Dock (< 768px) */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(12px,env(safe-area-inset-bottom))] md:hidden">
+        <div className="mb-2.5 flex w-full max-w-md items-center justify-end gap-2">
+          {!isInstalled && (isInstallable || isIOS) && (
+            <button
+              onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
+              className="pointer-events-auto flex h-11 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold shadow-lg glass-dock"
+              style={{ color: theme.textPrimary }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Install</span>
+            </button>
+          )}
+          <button
+            onClick={onNewHabit}
+            aria-label="Create new habit"
+            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full shadow-xl transition-transform active:scale-95"
+            style={{
+              backgroundColor: theme.primary,
+              color: onPrimary,
+            }}
+          >
+            <Plus className="h-6 w-6" />
+          </button>
+        </div>
+
+        <nav
+          aria-label="Mobile Navigation"
+          className="pointer-events-auto grid w-full max-w-md grid-cols-4 items-center rounded-[26px] px-2 py-1.5 glass-dock"
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                id={`nav_${item.id}`}
+                onClick={() => onSelectTab(item.id)}
+                className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition-all duration-150"
+                style={{
+                  backgroundColor: active ? rgba(theme.primary, 0.14) : 'transparent',
+                  color: active ? accentSafe : theme.textSecondary,
+                }}
+              >
+                <Icon className="h-5 w-5" />
+                <span className="text-[11px] font-medium whitespace-nowrap">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* iOS Install Guide Modal */}
+      {showIOSGuide && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setShowIOSGuide(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl p-6 glass-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+              Install Etcha on iPhone / iPad
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed" style={{ color: theme.textSecondary }}>
+              1. Tap the <strong>Share</strong> button in your Safari toolbar.
+              <br />
+              2. Scroll down and tap <strong>Add to Home Screen</strong>.
+            </p>
+            <button
+              onClick={() => setShowIOSGuide(false)}
+              className="mt-5 w-full rounded-2xl py-2.5 text-sm font-semibold"
+              style={{ backgroundColor: theme.primary, color: onPrimary }}
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

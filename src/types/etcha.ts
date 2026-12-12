@@ -1,0 +1,179 @@
+export type TrackerType = 'good' | 'misc' | 'bad';
+export type FrequencyType = 'daily' | 'weekdays' | 'custom_days' | 'weekly_quota';
+export type TimeOfDay = 'anytime' | 'morning' | 'afternoon' | 'evening';
+
+export type FontKey =
+  | 'space_grotesk'
+  | 'plus_jakarta_sans'
+  | 'outfit'
+  | 'inter'
+  | 'sora'
+  | 'jetbrains_mono'
+  | 'serif'
+  | 'default';
+
+export type CellShape =
+  | 'rounded_square'
+  | 'square'
+  | 'circle'
+  | 'squircle'
+  | 'pill'
+  | 'diamond';
+
+export type CheckmarkStyle =
+  | 'tick'
+  | 'cross'
+  | 'dot'
+  | 'number'
+  | 'filled'
+  | 'ring'
+  | 'bar';
+
+export type ThemeCategory =
+  | 'light'
+  | 'dark'
+  | 'glass'
+  | 'elemental'
+  | 'retro'
+  | 'vip';
+
+export type ThemeEffect =
+  | 'none'
+  | 'aurora_plasma'
+  | 'frozen_liquid'
+  | 'volcano_magma'
+  | 'cosmic_prism';
+
+export interface ThemeDefinition {
+  id: string;
+  name: string;
+  category: ThemeCategory;
+  isDark: boolean;
+  isGlass?: boolean;
+  alpha?: number;
+  isSupporterOnly?: boolean;
+  badge?: string;
+  effect?: ThemeEffect;
+  background: string;
+  card: string;
+  primary: string;
+  border: string;
+  textPrimary: string;
+  textSecondary: string;
+  ambientStart?: string;
+  ambientEnd?: string;
+  ambientHighlight?: string;
+  ambientTertiary?: string;
+}
+
+export interface Tracker {
+  id: string;
+  title: string;
+  icon: string;
+  sortOrder: number;
+  accentColor: string | null;
+  type: TrackerType;
+  frequencyType: FrequencyType;
+  targetDays: string; // e.g. "MON,TUE,WED,THU,FRI,SAT,SUN"
+  targetCount: number;
+  timeOfDay: TimeOfDay;
+  weeklyTarget: number; // 0..7
+  isArchived: boolean;
+  reminderEnabled: boolean;
+  reminderTime: string; // "HH:mm"
+  pausedUntilDate: string | null; // "YYYY-MM-DD"
+  defaultFocusMinutes: number; // 5..180
+}
+
+export interface HabitEntry {
+  id?: number;
+  dateString: string; // "YYYY-MM-DD"
+  count: number;
+  timestamp: number;
+  notes: string | null;
+  trackerId: string;
+}
+
+export interface PreferencesMap {
+  selected_tracker_id: string;
+  selected_theme: string;
+  favorite_themes: string; // CSV
+  custom_primary_color: string;
+  custom_background_color: string;
+  selected_font: FontKey;
+  calendar_cell_shape: CellShape;
+  checkmark_style: CheckmarkStyle;
+  day_rollover_hour: string; // "0".."4"
+  celebrations_enabled: string; // "true"|"false"
+  ambient_motion_enabled: string; // "true"|"false"
+  reminders_enabled: string; // "true"|"false"
+  reminder_time: string; // "21:00"
+  streak_freeze_date: string; // "" or "YYYY-MM-DD"
+  streak_freeze_history: string; // CSV of YYYY-MM-DD
+  is_supporter: string; // "true"|"false"
+  supporter_tier: string; // "coffee"|"builder"|"champion"|""
+  supporter_vault_freezes: string; // number string
+  supporter_badge_enabled: string; // "true"|"false"
+  vacation_enabled: string; // "true"|"false"
+  vacation_start_date: string;
+  vacation_end_date: string;
+  demo_banner_dismissed: string; // "true"|"false"
+  has_seen_onboarding: string; // "true"|"false"
+  active_focus_session_json: string;
+}
+
+export interface FocusSessionState {
+  trackerId: string;
+  mode: 'pomodoro' | 'countdown' | 'stopwatch';
+  phase: 'focus' | 'break';
+  isRunning: boolean;
+  durationSeconds: number;
+  elapsedSeconds: number;
+  lastTickAt: number;
+  completedCycles: number;
+}
+
+export interface LocalSnapshot {
+  id?: number;
+  name: string;
+  createdAt: number;
+  trackerCount: number;
+  entryCount: number;
+  payloadJson: string;
+}
+
+export interface BackupPayload {
+  app: string;
+  version: number;
+  exported_at: string;
+  deviceName?: string;
+  trackers: Tracker[];
+  entries: HabitEntry[];
+  preferences: Record<string, string>;
+}
+
+export interface ParsedBackupPreview {
+  formatLabel: string;
+  version: number;
+  exportedAt: string;
+  deviceName: string;
+  trackerCount: number;
+  entryCount: number;
+  preferenceCount: number;
+  payload: BackupPayload;
+}
+
+export type MainTab = 'home' | 'analytics' | 'history' | 'settings';
+
+export interface MoodOption {
+  emoji: string;
+  label: string;
+}
+
+export const MOOD_OPTIONS: MoodOption[] = [
+  { emoji: '😊', label: 'Proud' },
+  { emoji: '⚡', label: 'Energized' },
+  { emoji: '🧘', label: 'Calm' },
+  { emoji: '🌧️', label: 'Struggled' },
+  { emoji: '🎯', label: 'Focused' },
+];

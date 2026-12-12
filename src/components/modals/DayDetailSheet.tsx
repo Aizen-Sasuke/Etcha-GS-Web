@@ -1,0 +1,236 @@
+import React, { useState } from 'react';
+import { Minus, Plus, Snowflake, Trash2, X } from 'lucide-react';
+import { HabitEntry, MOOD_OPTIONS, Tracker } from '../../types/etcha';
+import { useTheme } from '../../theme/ThemeProvider';
+import { contrastOn, rgba } from '../../theme/contrast';
+import {
+  formatDisplayDate,
+  formatNotesWithMood,
+  parseMoodFromNotes,
+} from '../../utils/habits';
+
+interface DayDetailSheetProps {
+  tracker: Tracker;
+  dateString: string;
+  entry: HabitEntry | null;
+  isFrozen: boolean;
+  vaultFreezes: number;
+  onSave: (count: number, notes: string | null) => void;
+  onDelete: () => void;
+  onFreezeDate: (dateString: string) => void;
+  onOpenHabitSettings: () => void;
+  onClose: () => void;
+}
+
+export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
+  tracker,
+  dateString,
+  entry,
+  isFrozen,
+  vaultFreezes,
+  onSave,
+  onDelete,
+  onFreezeDate,
+  onOpenHabitSettings,
+  onClose,
+}) => {
+  const { theme, onPrimary, accentSafe } = useTheme();
+  const parsed = parseMoodFromNotes(entry?.notes);
+
+  const [count, setCount] = useState(entry?.count ?? 0);
+  const [mood, setMood] = useState<string | null>(parsed.mood);
+  const [text, setText] = useState(parsed.text);
+
+  const tAccent = tracker.accentColor || theme.primary;
+
+  const handleSave = () => {
+    onSave(count, formatNotesWithMood(mood, text));
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 glass-modal space-y-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span
+              className="flex h-11 w-11 items-center justify-center rounded-2xl text-2xl"
+              style={{ backgroundColor: rgba(tAccent, 0.16) }}
+            >
+              {tracker.icon}
+            </span>
+            <div>
+              <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
+                {tracker.title}
+              </h2>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                {formatDisplayDate(dateString)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={onOpenHabitSettings}
+              className="rounded-xl px-2.5 py-1.5 text-xs font-semibold glass-subtle"
+              style={{ color: accentSafe }}
+            >
+              Edit Habit
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Close"
+              className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+              style={{ color: theme.textPrimary }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Counter */}
+        <div className="flex items-center justify-between rounded-2xl p-4 glass-subtle">
+          <div>
+            <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+              {tracker.type === 'bad' ? 'Relapse Count' : 'Completion Count'}
+            </p>
+            <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
+              Target: {tracker.targetCount}×
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setCount((c) => Math.max(0, c - 1))}
+              aria-label="Decrement count"
+              className="flex h-11 w-11 items-center justify-center rounded-xl glass-elevated"
+              style={{ color: theme.textPrimary }}
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <span
+              className="min-w-[40px] text-center text-2xl font-bold tabular-nums"
+              style={{ color: theme.textPrimary }}
+            >
+              {count}
+            </span>
+            <button
+              onClick={() => setCount((c) => c + 1)}
+              aria-label="Increment count"
+              className="flex h-11 w-11 items-center justify-center rounded-xl"
+              style={{ backgroundColor: tAccent, color: contrastOn(tAccent) }}
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Streak Freeze Option */}
+        {!isFrozen && count === 0 && tracker.type !== 'bad' && (
+          <div className="flex items-center justify-between rounded-2xl px-4 py-3 glass-subtle">
+            <div className="flex items-center gap-2.5">
+              <Snowflake className="h-4 w-4 text-sky-400" />
+              <span className="text-xs font-medium" style={{ color: theme.textPrimary }}>
+                Protect this date with a Streak Freeze ({vaultFreezes} left)
+              </span>
+            </div>
+            <button
+              disabled={vaultFreezes <= 0}
+              onClick={() => onFreezeDate(dateString)}
+              className="rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+              style={{ backgroundColor: '#0284C7', color: '#FFFFFF' }}
+            >
+              Freeze Day
+            </button>
+          </div>
+        )}
+
+        {/* Mood Selector */}
+        <div className="space-y-2">
+          <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            Mood Tag
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {MOOD_OPTIONS.map((m) => {
+              const active = mood === m.emoji;
+              return (
+                <button
+                  key={m.emoji}
+                  onClick={() => setMood((prev) => (prev === m.emoji ? null : m.emoji))}
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+                  style={{
+                    backgroundColor: active
+                      ? rgba(tAccent, 0.2)
+                      : rgba(theme.border, 0.06),
+                    border: `1px solid ${active ? tAccent : rgba(theme.border, 0.14)}`,
+                    color: theme.textPrimary,
+                  }}
+                >
+                  <span>{m.emoji}</span>
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Notes */}
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            Reflection Notes
+          </label>
+          <textarea
+            rows={3}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="How did this session feel?"
+            className="w-full rounded-2xl p-3 text-sm glass-subtle"
+            style={{ color: theme.textPrimary }}
+          />
+        </div>
+
+        {/* Actions */}
+        <div className="flex items-center justify-between gap-2">
+          {entry ? (
+            <button
+              onClick={() => {
+                onDelete();
+                onClose();
+              }}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>Delete Entry</span>
+            </button>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+              style={{ color: theme.textPrimary }}
+            >
+              Cancel
+            </button>
+            <button
+              onClick={handleSave}
+              className="min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
+              style={{ backgroundColor: theme.primary, color: onPrimary }}
+            >
+              Save Log
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

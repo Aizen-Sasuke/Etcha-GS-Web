@@ -1,0 +1,570 @@
+import React, { useMemo, useState } from 'react';
+import { Award, Flame, Sparkles, TrendingUp } from 'lucide-react';
+import { HabitEntry, PreferencesMap, Tracker } from '../types/etcha';
+import { useTheme } from '../theme/ThemeProvider';
+import { accentOnSurface, contrastOn, rgba } from '../theme/contrast';
+import {
+  addDays,
+  computeCorrelationInsights,
+  computeTrackerMetrics,
+  DAILY_MILESTONES,
+  getEffectiveTodayDate,
+  isScheduledOnDate,
+  pad2,
+  parseDateKey,
+  WEEKLY_MILESTONES,
+} from '../utils/habits';
+
+interface AnalyticsViewProps {
+  trackers: Tracker[];
+  entries: HabitEntry[];
+  prefs: PreferencesMap;
+  selectedTrackerId: string;
+  onSelectTracker: (id: string) => void;
+}
+
+export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  trackers,
+  entries,
+  prefs,
+  selectedTrackerId,
+  onSelectTracker,
+}) => {
+  const { theme } = useTheme();
+  const [subTab, setSubTab] = useState<'overview' | 'heatmap'>('overview');
+  const [rangeMode, setRangeMode] = useState<'all' | 'year'>('year');
+  const [selectedHeatDay, setSelectedHeatDay] = useState<{
+    date: string;
+    count: number;
+  } | null>(null);
+
+  const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+  const todayStr = getEffectiveTodayDate(rollover);
+  const currentYear = todayStr.slice(0, 4);
+
+  const current = useMemo(
+    () =>
+      trackers.find((t) => t.id === selectedTrackerId) ??
+      trackers[0] ??
+      null,
+    [trackers, selectedTrackerId]
+  );
+
+  const habitAccent = current?.accentColor || theme.primary;
+  const habitAccentSafe = accentOnSurface(
+    habitAccent,
+    theme.card,
+    theme.textPrimary,
+    4.5
+  );
+
+  const metrics = useMemo(() => {
+    if (!current) return null;
+    return computeTrackerMetrics(current, entries, prefs);
+  }, [current, entries, prefs]);
+
+  const trackerEntries = useMemo(() => {
+    if (!current) return [];
+    return entries.filter((e) => e.trackerId === current.id && e.count > 0);
+  }, [current, entries]);
+
+  const scopedEntries = useMemo(() => {
+    if (rangeMode === 'all') return trackerEntries;
+    return trackerEntries.filter((e) => e.dateString.startsWith(currentYear));
+  }, [trackerEntries, rangeMode, currentYear]);
+
+  // Monthly Trend (12 months)
+  const monthlyData = useMemo(() => {
+    const months = Array.from({ length: 12 }, (_, i) => ({
+      label: new Date(2026, i, 1).toLocaleDateString(undefined, { month: 'short' }),
+      count: 0,
+    }));
+    for (const e of scopedEntries) {
+      const mIdx = parseInt(e.dateString.slice(5, 7), 10) - 1;
+      if (mIdx >= 0 && mIdx < 12) {
+        months[mIdx].count += e.count;
+      }
+    }
+    const max = Math.max(1, ...months.map((m) => m.count));
+    return { months, max };
+  }, [scopedEntries]);
+
+  // Day-of-week distribution (Mon..Sun)
+  const dowData = useMemo(() => {
+    const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const counts = new Array(7).fill(0);
+    for (const e of scopedEntries) {
+      const jsDow = parseDateKey(e.dateString).getDay();
+      const idx = jsDow === 0 ? 6 : jsDow - 1;
+      counts[idx] += 1;
+    }
+    const max = Math.max(1, ...counts);
+    return { labels, counts, max };
+  }, [scopedEntries]);
+
+  // Current Month Consistency
+  const monthConsistency = useMemo(() => {
+    if (!current) return { pct: 0, hits: 0, scheduled: 0 };
+    const monthPrefix = todayStr.slice(0, 7);
+    const todayDay = parseInt(todayStr.slice(8, 10), 10);
+    let scheduled = 0;
+    let hits = 0;
+    const map = new Map(trackerEntries.map((e) => [e.dateString, e.count]));
+    for (let d = 1; d <= todayDay; d++) {
+      const ds = `${monthPrefix}-${pad2(d)}`;
+      if (isScheduledOnDate(current, ds)) {
+        scheduled++;
+        const c = map.get(ds) ?? 0;
+        if (current.type === 'bad' ? c === 0 : c >= current.targetCount) hits++;
+      }
+    }
+    const pct = scheduled > 0 ? Math.round((hits / scheduled) * 100) : 0;
+    return { pct, hits, scheduled };
+  }, [current, trackerEntries, todayStr]);
+
+  // 365-Day Heatmap (53 columns x 7 rows)
+  const heatmap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of trackerEntries) {
+      map.set(e.dateString, e.count);
+    }
+
+    const start365 = addDays(todayStr, -364);
+    const startDow = parseDateKey(start365).getDay(); // 0=Sun..6=Sat
+    const mondayOffset = startDow === 0 ? 6 : startDow - 1;
+    const gridStart = addDays(start365, -mondayOffset);
+
+    const weeks: { date: string; count: number; inRange: boolean }[][] = [];
+    let cursor = gridStart;
+    let activeDays365 = 0;
+    let totalCount365 = 0;
+
+    for (let w = 0; w < 53; w++) {
+      const col: { date: string; count: number; inRange: boolean }[] = [];
+      for (let r = 0; r < 7; r++) {
+        const inRange = cursor >= start365 && cursor <= todayStr;
+        const count = inRange ? map.get(cursor) ?? 0 : 0;
+        if (inRange && count > 0) {
+          activeDays365++;
+          totalCount365 += count;
+        }
+        col.push({ date: cursor, count, inRange });
+        cursor = addDays(cursor, 1);
+      }
+      weeks.push(col);
+      if (cursor > todayStr) break;
+    }
+
+    return { weeks, activeDays365, totalCount365 };
+  }, [trackerEntries, todayStr]);
+
+  const insights = useMemo(() => {
+    if (!current) return [];
+    return computeCorrelationInsights(current, trackers, entries, prefs);
+  }, [current, trackers, entries, prefs]);
+
+  if (!current || !metrics) {
+    return (
+      <div className="mx-auto max-w-3xl rounded-3xl p-8 text-center glass-card">
+        <p className="text-sm" style={{ color: theme.textSecondary }}>
+          Add a habit to inspect streaks and analytics.
+        </p>
+      </div>
+    );
+  }
+
+  const milestones =
+    current.frequencyType === 'weekly_quota'
+      ? WEEKLY_MILESTONES
+      : DAILY_MILESTONES;
+  const milestoneUnit =
+    current.frequencyType === 'weekly_quota' ? 'wk' : 'd';
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5">
+      {/* Header + Habit Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight" style={{ color: theme.textPrimary }}>
+            Analytics & Streaks
+          </h1>
+          <p className="text-xs" style={{ color: theme.textSecondary }}>
+            Long-term consistency, milestones, and behavioral correlations
+          </p>
+        </div>
+
+        {/* Sub-tab switch */}
+        <div className="flex items-center gap-1 rounded-2xl p-1 glass-subtle">
+          <button
+            onClick={() => setSubTab('overview')}
+            className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors"
+            style={{
+              backgroundColor: subTab === 'overview' ? theme.primary : 'transparent',
+              color: subTab === 'overview' ? contrastOn(theme.primary) : theme.textSecondary,
+            }}
+          >
+            Analytics & Streaks
+          </button>
+          <button
+            onClick={() => setSubTab('heatmap')}
+            className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors"
+            style={{
+              backgroundColor: subTab === 'heatmap' ? theme.primary : 'transparent',
+              color: subTab === 'heatmap' ? contrastOn(theme.primary) : theme.textSecondary,
+            }}
+          >
+            Year Heatmap
+          </button>
+        </div>
+      </div>
+
+      {/* Habit selector chips (includes archived habits with preserved logs) */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {trackers.map((t) => {
+          const selected = t.id === current.id;
+          const tAccent = t.accentColor || theme.primary;
+          return (
+            <button
+              key={t.id}
+              onClick={() => onSelectTracker(t.id)}
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all"
+              style={{
+                backgroundColor: selected
+                  ? tAccent
+                  : rgba(theme.border, theme.isDark ? 0.14 : 0.06),
+                color: selected ? contrastOn(tAccent) : theme.textPrimary,
+                border: `1px solid ${selected ? tAccent : rgba(theme.border, 0.15)}`,
+              }}
+            >
+              <span>{t.icon}</span>
+              <span>{t.title}</span>
+              {t.isArchived && (
+                <span className="opacity-70 text-[10px]">(Archived)</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {subTab === 'overview' ? (
+        <div className="space-y-5">
+          {/* 4 Summary Cards */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-3xl p-4 glass-card">
+              <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                Total logged days
+              </p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {metrics.totalDays}
+              </p>
+            </div>
+            <div className="rounded-3xl p-4 glass-card">
+              <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                Total count
+              </p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {metrics.totalCount}
+              </p>
+            </div>
+            <div className="rounded-3xl p-4 glass-card">
+              <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                Habit Strength
+              </p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: habitAccentSafe }}>
+                {metrics.strengthScore}%
+              </p>
+              <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+                {metrics.strengthLabel}
+              </p>
+            </div>
+            <div className="rounded-3xl p-4 glass-card">
+              <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                Active / Best streak
+              </p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {metrics.currentStreak}
+                <span className="text-sm font-normal opacity-60">
+                  {' '}
+                  / {metrics.bestStreak}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {/* Range toggle + Monthly Consistency */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4 glass-card">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span style={{ color: theme.textPrimary }}>
+                  This Month Consistency ({monthConsistency.hits}/{monthConsistency.scheduled} scheduled)
+                </span>
+                <span className="tabular-nums" style={{ color: habitAccentSafe }}>
+                  {monthConsistency.pct}%
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full glass-subtle">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${monthConsistency.pct}%`,
+                    backgroundColor: habitAccent,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+              <button
+                onClick={() => setRangeMode('year')}
+                className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
+                style={{
+                  backgroundColor: rangeMode === 'year' ? habitAccent : 'transparent',
+                  color: rangeMode === 'year' ? contrastOn(habitAccent) : theme.textSecondary,
+                }}
+              >
+                This Year
+              </button>
+              <button
+                onClick={() => setRangeMode('all')}
+                className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
+                style={{
+                  backgroundColor: rangeMode === 'all' ? habitAccent : 'transparent',
+                  color: rangeMode === 'all' ? contrastOn(habitAccent) : theme.textSecondary,
+                }}
+              >
+                All Time
+              </button>
+            </div>
+          </div>
+
+          {/* Charts Grid */}
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            {/* Monthly Trend */}
+            <div className="rounded-3xl p-5 glass-card space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                  Monthly Trend
+                </h2>
+                <TrendingUp className="h-4 w-4" style={{ color: habitAccentSafe }} />
+              </div>
+              <div className="flex h-40 items-end gap-1.5 pt-4">
+                {monthlyData.months.map((m) => {
+                  const hPct = Math.max(4, Math.round((m.count / monthlyData.max) * 100));
+                  return (
+                    <div
+                      key={m.label}
+                      className="flex flex-1 flex-col items-center justify-end gap-1.5 h-full"
+                    >
+                      <span
+                        className="text-[10px] font-semibold tabular-nums"
+                        style={{ color: theme.textSecondary }}
+                      >
+                        {m.count > 0 ? m.count : ''}
+                      </span>
+                      <div
+                        className="w-full rounded-t-lg transition-all duration-300"
+                        style={{
+                          height: `${m.count > 0 ? hPct : 4}%`,
+                          backgroundColor:
+                            m.count > 0
+                              ? habitAccent
+                              : rgba(theme.border, 0.14),
+                        }}
+                      />
+                      <span
+                        className="text-[10px] font-medium"
+                        style={{ color: theme.textSecondary }}
+                      >
+                        {m.label.slice(0, 1)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Day-of-Week Distribution */}
+            <div className="rounded-3xl p-5 glass-card space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                  Day-of-Week Rhythm
+                </h2>
+                <Flame className="h-4 w-4" style={{ color: habitAccentSafe }} />
+              </div>
+              <div className="flex h-40 items-end gap-2.5 pt-4">
+                {dowData.labels.map((lbl, idx) => {
+                  const val = dowData.counts[idx];
+                  const hPct = Math.max(6, Math.round((val / dowData.max) * 100));
+                  return (
+                    <div
+                      key={lbl}
+                      className="flex flex-1 flex-col items-center justify-end gap-1.5 h-full"
+                    >
+                      <span
+                        className="text-[10px] font-semibold tabular-nums"
+                        style={{ color: theme.textSecondary }}
+                      >
+                        {val > 0 ? val : ''}
+                      </span>
+                      <div
+                        className="w-full rounded-t-xl transition-all duration-300"
+                        style={{
+                          height: `${val > 0 ? hPct : 5}%`,
+                          backgroundColor:
+                            val > 0 ? habitAccent : rgba(theme.border, 0.14),
+                        }}
+                      />
+                      <span
+                        className="text-[11px] font-medium"
+                        style={{ color: theme.textSecondary }}
+                      >
+                        {lbl}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Streak Milestones */}
+          <div className="rounded-3xl p-5 glass-card space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                Streak Milestones
+              </h2>
+              <Award className="h-4 w-4" style={{ color: habitAccentSafe }} />
+            </div>
+            <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-8">
+              {milestones.map((m) => {
+                const unlocked = metrics.bestStreak >= m;
+                return (
+                  <div
+                    key={m}
+                    className="flex flex-col items-center justify-center rounded-2xl p-3 text-center transition-all"
+                    style={{
+                      backgroundColor: unlocked
+                        ? rgba(habitAccent, 0.18)
+                        : rgba(theme.border, theme.isDark ? 0.1 : 0.05),
+                      border: `1px solid ${
+                        unlocked ? habitAccent : rgba(theme.border, 0.14)
+                      }`,
+                      opacity: unlocked ? 1 : 0.55,
+                    }}
+                  >
+                    <span className="text-base">{unlocked ? '🏆' : '🔒'}</span>
+                    <span
+                      className="mt-1 text-xs font-bold tabular-nums"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      {m}
+                      {milestoneUnit}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Behavioral & Habit Correlation Insights */}
+          <div className="rounded-3xl p-5 glass-card space-y-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4" style={{ color: habitAccentSafe }} />
+              <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                Behavioral & Habit Correlation Insights
+              </h2>
+            </div>
+            <div className="space-y-2">
+              {insights.map((line, i) => (
+                <div
+                  key={i}
+                  className="rounded-2xl px-4 py-3 text-sm glass-subtle"
+                  style={{ color: theme.textPrimary }}
+                >
+                  {line}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Tab 2: Year Heatmap */
+        <div className="rounded-3xl p-5 glass-card space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
+                365-Day Contribution Heatmap
+              </h2>
+              <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
+                {heatmap.activeDays365} active days · {heatmap.totalCount365} total check-ins over the past year
+              </p>
+            </div>
+            {selectedHeatDay && (
+              <div
+                className="rounded-xl px-3 py-1.5 text-xs font-semibold tabular-nums glass-elevated"
+                style={{ color: theme.textPrimary }}
+              >
+                {selectedHeatDay.date}: {selectedHeatDay.count}×
+              </div>
+            )}
+          </div>
+
+          <div className="overflow-x-auto pb-2">
+            <div className="inline-flex gap-1">
+              {heatmap.weeks.map((week, wIdx) => (
+                <div key={wIdx} className="flex flex-col gap-1">
+                  {week.map((cell) => {
+                    if (!cell.inRange) {
+                      return <div key={cell.date} className="h-3.5 w-3.5" />;
+                    }
+                    const intensity =
+                      cell.count === 0
+                        ? 0
+                        : Math.min(1, 0.35 + (cell.count / Math.max(1, current.targetCount)) * 0.65);
+
+                    return (
+                      <button
+                        key={cell.date}
+                        onClick={() =>
+                          setSelectedHeatDay({ date: cell.date, count: cell.count })
+                        }
+                        onMouseEnter={() =>
+                          setSelectedHeatDay({ date: cell.date, count: cell.count })
+                        }
+                        title={`${cell.date}: ${cell.count}`}
+                        className="h-3.5 w-3.5 rounded-[4px] transition-transform hover:scale-125"
+                        style={{
+                          backgroundColor:
+                            intensity === 0
+                              ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
+                              : rgba(habitAccent, intensity),
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-1.5 text-[11px]" style={{ color: theme.textSecondary }}>
+            <span>Less</span>
+            {[0, 0.35, 0.6, 0.8, 1].map((alpha, i) => (
+              <span
+                key={i}
+                className="h-3 w-3 rounded-[3px]"
+                style={{
+                  backgroundColor:
+                    alpha === 0
+                      ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
+                      : rgba(habitAccent, alpha),
+                }}
+              />
+            ))}
+            <span>More</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

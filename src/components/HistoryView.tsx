@@ -1,0 +1,332 @@
+import React, { useMemo, useState } from 'react';
+import { Edit3, FileText, Plus, Search, Trash2 } from 'lucide-react';
+import { HabitEntry, MOOD_OPTIONS, PreferencesMap, Tracker } from '../types/etcha';
+import { useTheme } from '../theme/ThemeProvider';
+import { contrastOn, rgba } from '../theme/contrast';
+import {
+  addDays,
+  formatDisplayDate,
+  getEffectiveTodayDate,
+  parseMoodFromNotes,
+} from '../utils/habits';
+
+interface HistoryViewProps {
+  trackers: Tracker[];
+  entries: HabitEntry[];
+  prefs: PreferencesMap;
+  onEditEntry: (tracker: Tracker, dateString: string) => void;
+  onDeleteEntry: (entry: HabitEntry) => void;
+  onOpenAddPastLog: () => void;
+}
+
+type RangeFilter = 'all' | 'month' | '30d' | 'year';
+
+export const HistoryView: React.FC<HistoryViewProps> = ({
+  trackers,
+  entries,
+  prefs,
+  onEditEntry,
+  onDeleteEntry,
+  onOpenAddPastLog,
+}) => {
+  const { theme, accentSafe, onPrimary } = useTheme();
+  const [search, setSearch] = useState('');
+  const [range, setRange] = useState<RangeFilter>('all');
+  const [notesOnly, setNotesOnly] = useState(false);
+  const [moodFilter, setMoodFilter] = useState<string | null>(null);
+  const [habitFilter, setHabitFilter] = useState<string>('all');
+
+  const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+  const todayStr = getEffectiveTodayDate(rollover);
+  const monthPrefix = todayStr.slice(0, 7);
+  const yearPrefix = todayStr.slice(0, 4);
+  const cutoff30 = addDays(todayStr, -29);
+
+  const trackerMap = useMemo(
+    () => new Map(trackers.map((t) => [t.id, t])),
+    [trackers]
+  );
+
+  const filteredEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return entries
+      .filter((e) => e.count > 0 || (e.notes && e.notes.trim().length > 0))
+      .filter((e) => {
+        if (habitFilter !== 'all' && e.trackerId !== habitFilter) return false;
+        if (range === 'month' && !e.dateString.startsWith(monthPrefix)) return false;
+        if (range === 'year' && !e.dateString.startsWith(yearPrefix)) return false;
+        if (range === '30d' && e.dateString < cutoff30) return false;
+
+        const { mood, text } = parseMoodFromNotes(e.notes);
+        if (notesOnly && text.trim().length === 0) return false;
+        if (moodFilter && mood !== moodFilter) return false;
+
+        if (q) {
+          const tTitle = trackerMap.get(e.trackerId)?.title.toLowerCase() ?? '';
+          const hit =
+            e.dateString.toLowerCase().includes(q) ||
+            text.toLowerCase().includes(q) ||
+            tTitle.includes(q);
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .sort((a, b) =>
+        b.dateString !== a.dateString
+          ? b.dateString.localeCompare(a.dateString)
+          : b.timestamp - a.timestamp
+      );
+  }, [
+    entries,
+    habitFilter,
+    range,
+    monthPrefix,
+    yearPrefix,
+    cutoff30,
+    notesOnly,
+    moodFilter,
+    search,
+    trackerMap,
+  ]);
+
+  const summary = useMemo(() => {
+    let totalCount = 0;
+    const days = new Set<string>();
+    let withNotes = 0;
+    for (const e of filteredEntries) {
+      totalCount += e.count;
+      days.add(e.dateString);
+      if (parseMoodFromNotes(e.notes).text.trim().length > 0) withNotes++;
+    }
+    return { totalCount, activeDays: days.size, withNotes };
+  }, [filteredEntries]);
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight" style={{ color: theme.textPrimary }}>
+            History & Logs
+          </h1>
+          <p className="text-xs" style={{ color: theme.textSecondary }}>
+            Search reflections, filter by mood, and manage past check-ins
+          </p>
+        </div>
+
+        <button
+          onClick={onOpenAddPastLog}
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold shadow-sm"
+          style={{ backgroundColor: theme.primary, color: onPrimary }}
+        >
+          <Plus className="h-4 w-4" />
+          <span>Add Past Log</span>
+        </button>
+      </div>
+
+      {/* Filters Panel */}
+      <section className="rounded-3xl p-4 glass-card space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
+              style={{ color: theme.textSecondary }}
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search notes, YYYY-MM-DD, or habit name..."
+              className="min-h-[42px] w-full rounded-2xl pl-10 pr-4 text-sm glass-subtle"
+              style={{ color: theme.textPrimary }}
+            />
+          </div>
+
+          <select
+            value={habitFilter}
+            onChange={(e) => setHabitFilter(e.target.value)}
+            aria-label="Filter by habit"
+            className="min-h-[42px] rounded-2xl px-3.5 text-xs font-semibold glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            <option value="all">All Habits</option>
+            {trackers.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.icon} {t.title}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Range chips */}
+          <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+            {(
+              [
+                { id: 'all', label: 'All Time' },
+                { id: 'month', label: 'This Month' },
+                { id: '30d', label: 'Last 30 Days' },
+                { id: 'year', label: 'This Year' },
+              ] as { id: RangeFilter; label: string }[]
+            ).map((r) => {
+              const active = range === r.id;
+              return (
+                <button
+                  key={r.id}
+                  onClick={() => setRange(r.id)}
+                  className="min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
+                  style={{
+                    backgroundColor: active ? theme.primary : 'transparent',
+                    color: active ? onPrimary : theme.textSecondary,
+                  }}
+                >
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Notes Only + Mood Chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setNotesOnly((v) => !v)}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+              style={{
+                backgroundColor: notesOnly
+                  ? rgba(theme.primary, 0.18)
+                  : rgba(theme.border, 0.06),
+                color: notesOnly ? accentSafe : theme.textSecondary,
+                border: `1px solid ${
+                  notesOnly ? theme.primary : rgba(theme.border, 0.14)
+                }`,
+              }}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Notes Only</span>
+            </button>
+
+            {MOOD_OPTIONS.map((m) => {
+              const active = moodFilter === m.emoji;
+              return (
+                <button
+                  key={m.emoji}
+                  onClick={() =>
+                    setMoodFilter((prev) => (prev === m.emoji ? null : m.emoji))
+                  }
+                  title={m.label}
+                  className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-xl px-2 text-sm"
+                  style={{
+                    backgroundColor: active
+                      ? rgba(theme.primary, 0.2)
+                      : rgba(theme.border, 0.06),
+                    border: `1px solid ${
+                      active ? theme.primary : rgba(theme.border, 0.14)
+                    }`,
+                  }}
+                >
+                  {m.emoji}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Live Filtered Summary */}
+        <div
+          className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium tabular-nums"
+          style={{ color: theme.textSecondary }}
+        >
+          <span>
+            Total Count: <strong style={{ color: theme.textPrimary }}>{summary.totalCount}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Active Days: <strong style={{ color: theme.textPrimary }}>{summary.activeDays}</strong>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            With Notes: <strong style={{ color: theme.textPrimary }}>{summary.withNotes}</strong>
+          </span>
+        </div>
+      </section>
+
+      {/* Log Cards */}
+      {filteredEntries.length === 0 ? (
+        <div className="rounded-3xl p-10 text-center glass-card">
+          <p className="text-sm font-medium" style={{ color: theme.textSecondary }}>
+            No log entries match your current filters.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {filteredEntries.map((entry) => {
+            const tracker = trackerMap.get(entry.trackerId);
+            const { mood, text } = parseMoodFromNotes(entry.notes);
+            const tAccent = tracker?.accentColor || theme.primary;
+            return (
+              <div
+                key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
+                className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
+                    style={{ backgroundColor: rgba(tAccent, 0.14) }}
+                  >
+                    {tracker?.icon ?? '✨'}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                        {tracker?.title ?? entry.trackerId}
+                      </span>
+                      <span className="text-xs" style={{ color: theme.textSecondary }}>
+                        {formatDisplayDate(entry.dateString)}
+                      </span>
+                      {mood && <span className="text-sm">{mood}</span>}
+                    </div>
+                    <p
+                      className="mt-0.5 text-xs font-semibold tabular-nums"
+                      style={{ color: accentSafe }}
+                    >
+                      Count: {entry.count}
+                      {tracker ? ` / ${tracker.targetCount}` : ''}
+                    </p>
+                    {text.trim() && (
+                      <p
+                        className="mt-1.5 text-sm leading-relaxed"
+                        style={{ color: theme.textPrimary }}
+                      >
+                        {text}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {tracker && (
+                    <button
+                      onClick={() => onEditEntry(tracker, entry.dateString)}
+                      aria-label="Edit log"
+                      className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => onDeleteEntry(entry)}
+                    aria-label="Delete log"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

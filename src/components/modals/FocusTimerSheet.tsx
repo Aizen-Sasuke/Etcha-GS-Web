@@ -1,0 +1,341 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
+import { FocusSessionState, Tracker } from '../../types/etcha';
+import { useTheme } from '../../theme/ThemeProvider';
+import { rgba } from '../../theme/contrast';
+import { pad2 } from '../../utils/habits';
+import { playFocusChime, triggerNotification } from '../../utils/celebrations';
+
+interface FocusTimerSheetProps {
+  trackers: Tracker[];
+  activeTracker: Tracker | null;
+  session: FocusSessionState;
+  onUpdateSession: (next: FocusSessionState) => void;
+  onCompleteSession: (trackerId: string, minutes: number) => void;
+  onClose: () => void;
+}
+
+export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
+  trackers,
+  activeTracker,
+  session,
+  onUpdateSession,
+  onCompleteSession,
+  onClose,
+}) => {
+  const { theme, onPrimary, accentSafe } = useTheme();
+  const [soundEnabled, setSoundEnabled] = useState(true);
+
+  const activeHabits = trackers.filter((t) => !t.isArchived);
+  const selectedHabit =
+    activeHabits.find((t) => t.id === session.trackerId) ??
+    activeTracker ??
+    activeHabits[0] ??
+    null;
+
+  const totalSec = session.durationSeconds;
+  const remainingSec =
+    session.mode === 'stopwatch'
+      ? session.elapsedSeconds
+      : Math.max(0, totalSec - session.elapsedSeconds);
+
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  const timeDisplay = `${pad2(mins)}:${pad2(secs)}`;
+
+  const progressRatio =
+    session.mode === 'stopwatch'
+      ? (session.elapsedSeconds % 60) / 60
+      : totalSec > 0
+      ? Math.min(1, session.elapsedSeconds / totalSec)
+      : 0;
+
+  const radius = 84;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference * (1 - progressRatio);
+
+  // Sync document title while timer active
+  useEffect(() => {
+    if (session.isRunning) {
+      document.title = `${timeDisplay} · ${
+        session.phase === 'break' ? 'Break' : 'Focus'
+      } — Etcha`;
+    } else {
+      document.title = 'Etcha — Habit & Routine Tracker';
+    }
+  }, [session.isRunning, session.phase, timeDisplay]);
+
+  const switchMode = (mode: FocusSessionState['mode']) => {
+    const defaultMin = selectedHabit?.defaultFocusMinutes ?? 25;
+    const dur =
+      mode === 'pomodoro'
+        ? 25 * 60
+        : mode === 'countdown'
+        ? defaultMin * 60
+        : 0;
+    onUpdateSession({
+      ...session,
+      mode,
+      phase: 'focus',
+      isRunning: false,
+      durationSeconds: dur,
+      elapsedSeconds: 0,
+      lastTickAt: Date.now(),
+    });
+  };
+
+  const setCountdownMinutes = (m: number) => {
+    const clamped = Math.max(5, Math.min(180, m));
+    onUpdateSession({
+      ...session,
+      mode: 'countdown',
+      phase: 'focus',
+      isRunning: false,
+      durationSeconds: clamped * 60,
+      elapsedSeconds: 0,
+      lastTickAt: Date.now(),
+    });
+  };
+
+  const toggleRun = () => {
+    onUpdateSession({
+      ...session,
+      trackerId: selectedHabit?.id ?? session.trackerId,
+      isRunning: !session.isRunning,
+      lastTickAt: Date.now(),
+    });
+  };
+
+  const resetTimer = () => {
+    const dur =
+      session.mode === 'pomodoro'
+        ? session.phase === 'break'
+          ? 5 * 60
+          : 25 * 60
+        : session.mode === 'countdown'
+        ? session.durationSeconds || (selectedHabit?.defaultFocusMinutes ?? 25) * 60
+        : 0;
+    onUpdateSession({
+      ...session,
+      isRunning: false,
+      durationSeconds: dur,
+      elapsedSeconds: 0,
+      lastTickAt: Date.now(),
+    });
+  };
+
+  const finishAndLog = () => {
+    if (!selectedHabit) return;
+    const loggedMins = Math.max(1, Math.round(session.elapsedSeconds / 60));
+    if (soundEnabled) playFocusChime();
+    triggerNotification(
+      'Focus Complete!',
+      `Logged ${selectedHabit.icon} ${selectedHabit.title} (${loggedMins}m).`
+    );
+    onCompleteSession(selectedHabit.id, loggedMins);
+    onUpdateSession({
+      ...session,
+      isRunning: false,
+      elapsedSeconds: 0,
+      completedCycles: session.completedCycles + 1,
+      lastTickAt: Date.now(),
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 glass-modal space-y-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+              Focus Timer
+            </h2>
+            <p className="text-xs" style={{ color: theme.textSecondary }}>
+              Auto-logs habit completion when a focus phase ends
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setSoundEnabled((s) => !s)}
+              aria-label="Toggle chime"
+              className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+              style={{ color: theme.textPrimary }}
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4" />
+              ) : (
+                <VolumeX className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Close Focus Timer"
+              className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+              style={{ color: theme.textPrimary }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Habit Selector */}
+        {activeHabits.length > 0 && (
+          <select
+            value={selectedHabit?.id ?? ''}
+            onChange={(e) =>
+              onUpdateSession({ ...session, trackerId: e.target.value })
+            }
+            aria-label="Select habit for focus"
+            className="h-11 w-full rounded-2xl px-3.5 text-sm font-semibold glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            {activeHabits.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.icon} {h.title}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {/* Mode Selector */}
+        <div className="grid grid-cols-3 gap-1 rounded-2xl p-1 glass-subtle">
+          {(
+            [
+              { id: 'pomodoro', label: 'Pomodoro' },
+              { id: 'countdown', label: 'Countdown' },
+              { id: 'stopwatch', label: 'Stopwatch' },
+            ] as { id: FocusSessionState['mode']; label: string }[]
+          ).map((m) => {
+            const active = session.mode === m.id;
+            return (
+              <button
+                key={m.id}
+                onClick={() => switchMode(m.id)}
+                className="min-h-[36px] rounded-xl text-xs font-semibold"
+                style={{
+                  backgroundColor: active ? theme.primary : 'transparent',
+                  color: active ? onPrimary : theme.textSecondary,
+                }}
+              >
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Circular Progress Ring */}
+        <div className="relative mx-auto flex h-52 w-52 items-center justify-center">
+          <svg className="h-full w-full -rotate-90" viewBox="0 0 200 200">
+            <circle
+              cx="100"
+              cy="100"
+              r={radius}
+              fill="none"
+              stroke={rgba(theme.border, 0.16)}
+              strokeWidth="12"
+            />
+            <circle
+              cx="100"
+              cy="100"
+              r={radius}
+              fill="none"
+              stroke={theme.primary}
+              strokeWidth="12"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeDashoffset}
+              style={{ transition: 'stroke-dashoffset 0.35s linear' }}
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span
+              className="text-xs font-semibold uppercase tracking-wider"
+              style={{ color: accentSafe }}
+            >
+              {session.mode === 'pomodoro'
+                ? session.phase === 'break'
+                  ? 'Break (5m)'
+                  : `Focus · Cycle ${session.completedCycles + 1}`
+                : session.mode === 'countdown'
+                ? 'Focus Countdown'
+                : 'Elapsed'}
+            </span>
+            <span
+              className="mt-1 text-4xl font-bold tabular-nums"
+              style={{ color: theme.textPrimary }}
+            >
+              {timeDisplay}
+            </span>
+          </div>
+        </div>
+
+        {/* Duration Slider for Countdown */}
+        {session.mode === 'countdown' && !session.isRunning && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs font-semibold" style={{ color: theme.textSecondary }}>
+              <span>Duration</span>
+              <span className="tabular-nums">{Math.round(totalSec / 60)} min</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={180}
+              step={5}
+              value={Math.round(totalSec / 60)}
+              onChange={(e) => setCountdownMinutes(Number(e.target.value))}
+              className="w-full"
+              style={{ accentColor: theme.primary }}
+            />
+          </div>
+        )}
+
+        {/* Controls */}
+        <div className="flex items-center justify-center gap-3">
+          <button
+            onClick={resetTimer}
+            aria-label="Reset timer"
+            className="flex h-12 w-12 items-center justify-center rounded-2xl glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            <RotateCcw className="h-5 w-5" />
+          </button>
+
+          <button
+            onClick={toggleRun}
+            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md"
+            style={{ backgroundColor: theme.primary, color: onPrimary }}
+          >
+            {session.isRunning ? (
+              <>
+                <Pause className="h-5 w-5" />
+                <span>Pause</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-5 w-5" />
+                <span>Start</span>
+              </>
+            )}
+          </button>
+
+          <button
+            onClick={finishAndLog}
+            title="Finish and log habit"
+            className="flex h-12 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold glass-elevated"
+            style={{ color: accentSafe }}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Log</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

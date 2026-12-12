@@ -1,0 +1,464 @@
+import React from 'react';
+import {
+  Archive,
+  Bell,
+  Clock,
+  Crown,
+  Database,
+  Download,
+  Palette,
+  Plane,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  Type,
+  Waves,
+} from 'lucide-react';
+import {
+  CellShape,
+  CheckmarkStyle,
+  PreferencesMap,
+} from '../types/etcha';
+import { useTheme } from '../theme/ThemeProvider';
+import { contrastOn, rgba } from '../theme/contrast';
+import {
+  CELL_SHAPE_OPTIONS,
+  CHECKMARK_STYLE_OPTIONS,
+  FONT_DEFINITIONS,
+} from '../theme/themes';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+
+interface SettingsViewProps {
+  prefs: PreferencesMap;
+  archivedCount: number;
+  hasDemoHabit: boolean;
+  onUpdatePref: <K extends keyof PreferencesMap>(
+    key: K,
+    value: PreferencesMap[K]
+  ) => void;
+  onOpenThemeStudio: () => void;
+  onOpenTypographyStudio: () => void;
+  onOpenVacationModal: () => void;
+  onOpenArchivedModal: () => void;
+  onOpenBackupModal: () => void;
+  onOpenSupporterModal: () => void;
+  onReloadDemo: () => void;
+  onClearDemo: () => void;
+  onRequestNotificationPermission: () => Promise<void>;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  prefs,
+  archivedCount,
+  hasDemoHabit,
+  onUpdatePref,
+  onOpenThemeStudio,
+  onOpenTypographyStudio,
+  onOpenVacationModal,
+  onOpenArchivedModal,
+  onOpenBackupModal,
+  onOpenSupporterModal,
+  onReloadDemo,
+  onClearDemo,
+  onRequestNotificationPermission,
+}) => {
+  const { theme, accentSafe, onPrimary } = useTheme();
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+
+  const currentFont =
+    FONT_DEFINITIONS.find((f) => f.id === prefs.selected_font)?.name ??
+    'Space Grotesk';
+  const ambientOn = prefs.ambient_motion_enabled === 'true';
+  const celebrationsOn = prefs.celebrations_enabled !== 'false';
+  const remindersOn = prefs.reminders_enabled === 'true';
+  const rolloverHour = prefs.day_rollover_hour || '0';
+  const isSupporter = prefs.is_supporter === 'true';
+
+  const TogglePill: React.FC<{
+    checked: boolean;
+    onChange: (next: boolean) => void;
+    label: string;
+  }> = ({ checked, onChange, label }) => (
+    <button
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors"
+      style={{
+        backgroundColor: checked ? theme.primary : rgba(theme.border, 0.22),
+      }}
+    >
+      <span
+        className="h-5 w-5 rounded-full bg-white shadow transition-transform duration-150"
+        style={{
+          transform: checked ? 'translateX(20px)' : 'translateX(0px)',
+        }}
+      />
+    </button>
+  );
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-5">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight" style={{ color: theme.textPrimary }}>
+          Settings & Preferences
+        </h1>
+        <p className="text-xs" style={{ color: theme.textSecondary }}>
+          Customize Liquid Glass aesthetics, schedule behavior, and local backups
+        </p>
+      </div>
+
+      {/* Supporter Vault Hero */}
+      <button
+        onClick={onOpenSupporterModal}
+        className="flex w-full items-center justify-between gap-4 rounded-3xl p-5 text-left transition-transform active:scale-[0.99] glass-elevated"
+      >
+        <div className="flex items-center gap-3.5">
+          <div
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-xl"
+            style={{ backgroundColor: theme.primary, color: onPrimary }}
+          >
+            <Crown className="h-6 w-6" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
+              {isSupporter ? 'Supporter Vault Active' : 'Supporter & Streak Freeze Vault'}
+            </h2>
+            <p className="text-xs" style={{ color: theme.textSecondary }}>
+              {isSupporter
+                ? `VIP themes unlocked · ${prefs.supporter_vault_freezes || 0} Streak Freezes in vault`
+                : 'Unlock VIP Luxury & Retro themes, Supporter Emblem, and Streak Freezes'}
+            </p>
+          </div>
+        </div>
+        <span
+          className="shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold"
+          style={{ backgroundColor: rgba(theme.primary, 0.14), color: accentSafe }}
+        >
+          Open Vault
+        </span>
+      </button>
+
+      {/* Group 1: Appearance */}
+      <section className="rounded-3xl p-5 glass-card space-y-4">
+        <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+          Appearance
+        </h2>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            onClick={onOpenThemeStudio}
+            className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-subtle"
+          >
+            <div className="flex items-center gap-3">
+              <Palette className="h-5 w-5" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                  Theme Studio
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  {theme.name} (47 built-in + custom)
+                </p>
+              </div>
+            </div>
+            <span
+              className="h-6 w-6 rounded-full border"
+              style={{
+                backgroundColor: theme.primary,
+                borderColor: theme.border,
+              }}
+            />
+          </button>
+
+          <button
+            onClick={onOpenTypographyStudio}
+            className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-subtle"
+          >
+            <div className="flex items-center gap-3">
+              <Type className="h-5 w-5" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                  Typography Studio
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  {currentFont}
+                </p>
+              </div>
+            </div>
+            <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+              Aa
+            </span>
+          </button>
+        </div>
+
+        {/* Calendar Cell Shape */}
+        <div className="space-y-2">
+          <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            Calendar Cell Shape
+          </p>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {CELL_SHAPE_OPTIONS.map((opt) => {
+              const active = prefs.calendar_cell_shape === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() =>
+                    onUpdatePref('calendar_cell_shape', opt.id as CellShape)
+                  }
+                  className="min-h-[38px] shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  style={{
+                    backgroundColor: active ? theme.primary : rgba(theme.border, 0.08),
+                    color: active ? onPrimary : theme.textPrimary,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Checkmark Style */}
+        <div className="space-y-2">
+          <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            Checkmark Style
+          </p>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {CHECKMARK_STYLE_OPTIONS.map((opt) => {
+              const active = prefs.checkmark_style === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() =>
+                    onUpdatePref('checkmark_style', opt.id as CheckmarkStyle)
+                  }
+                  className="min-h-[38px] shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  style={{
+                    backgroundColor: active ? theme.primary : rgba(theme.border, 0.08),
+                    color: active ? onPrimary : theme.textPrimary,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Toggles */}
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Waves className="h-4 w-4" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                  Ambient Motion
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  Gentle animated mesh drift & elemental shaders
+                </p>
+              </div>
+            </div>
+            <TogglePill
+              checked={ambientOn}
+              onChange={(v) =>
+                onUpdatePref('ambient_motion_enabled', v ? 'true' : 'false')
+              }
+              label="Ambient Motion"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-4 w-4" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                  Celebration Effects
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  Confetti burst when checking in on a habit
+                </p>
+              </div>
+            </div>
+            <TogglePill
+              checked={celebrationsOn}
+              onChange={(v) =>
+                onUpdatePref('celebrations_enabled', v ? 'true' : 'false')
+              }
+              label="Celebration Effects"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Group 2: Schedule & Behavior */}
+      <section className="rounded-3xl p-5 glass-card space-y-4">
+        <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+          Schedule & Behavior
+        </h2>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Clock className="h-4 w-4" style={{ color: accentSafe }} />
+            <div>
+              <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                Day Rollover Hour
+              </p>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                Late-night check-ins before this hour count toward yesterday
+              </p>
+            </div>
+          </div>
+          <select
+            value={rolloverHour}
+            onChange={(e) => onUpdatePref('day_rollover_hour', e.target.value)}
+            aria-label="Day Rollover Hour"
+            className="min-h-[38px] rounded-xl px-3 text-xs font-semibold glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            <option value="0">12:00 AM (Midnight)</option>
+            <option value="1">1:00 AM</option>
+            <option value="2">2:00 AM</option>
+            <option value="3">3:00 AM</option>
+            <option value="4">4:00 AM</option>
+          </select>
+        </div>
+
+        <button
+          onClick={onOpenVacationModal}
+          className="flex w-full min-h-[54px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-subtle"
+        >
+          <div className="flex items-center gap-3">
+            <Plane className="h-4 w-4" style={{ color: accentSafe }} />
+            <div>
+              <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                Vacation Mode
+              </p>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                {prefs.vacation_enabled === 'true'
+                  ? `Active: ${prefs.vacation_start_date} → ${prefs.vacation_end_date}`
+                  : 'Protect all streaks while traveling or resting'}
+              </p>
+            </div>
+          </div>
+          <span
+            className="text-xs font-semibold"
+            style={{ color: accentSafe }}
+          >
+            Configure
+          </span>
+        </button>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Bell className="h-4 w-4" style={{ color: accentSafe }} />
+            <div>
+              <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                Daily Habit Reminders
+              </p>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                Browser notification at {prefs.reminder_time || '21:00'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <input
+              type="time"
+              value={prefs.reminder_time || '21:00'}
+              onChange={(e) => onUpdatePref('reminder_time', e.target.value)}
+              aria-label="Global reminder time"
+              className="min-h-[36px] rounded-xl px-2.5 text-xs font-semibold glass-subtle"
+              style={{ color: theme.textPrimary }}
+            />
+            <TogglePill
+              checked={remindersOn}
+              onChange={(v) => {
+                onUpdatePref('reminders_enabled', v ? 'true' : 'false');
+                if (v) void onRequestNotificationPermission();
+              }}
+              label="Daily Habit Reminders"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Group 3: Habits & Data */}
+      <section className="rounded-3xl p-5 glass-card space-y-3">
+        <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+          Habits & Data
+        </h2>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <button
+            onClick={onOpenBackupModal}
+            className="flex min-h-[56px] items-center gap-3 rounded-2xl p-3.5 text-left glass-subtle"
+          >
+            <Database className="h-5 w-5 shrink-0" style={{ color: accentSafe }} />
+            <div>
+              <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                Snapshots & Backup
+              </p>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                Etcha JSON v3, CSV export, browser restore points
+              </p>
+            </div>
+          </button>
+
+          <button
+            onClick={onOpenArchivedModal}
+            className="flex min-h-[56px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-subtle"
+          >
+            <div className="flex items-center gap-3">
+              <Archive className="h-5 w-5 shrink-0" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                  Archived Habits
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  Restore or delete archived trackers
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+              {archivedCount}
+            </span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            onClick={onReloadDemo}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reload Sample Morning Walk</span>
+          </button>
+
+          {hasDemoHabit && (
+            <button
+              onClick={onClearDemo}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clear Demo Habit</span>
+            </button>
+          )}
+
+          {!isInstalled && isInstallable && (
+            <button
+              onClick={() => void install()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
+              style={{ backgroundColor: theme.primary, color: contrastOn(theme.primary) }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Install Etcha PWA</span>
+            </button>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};

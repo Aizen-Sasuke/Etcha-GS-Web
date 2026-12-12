@@ -1,0 +1,6 @@
+{
+  "name": "Etcha",
+  "description": "Local-first Habit & Routine Tracker with Liquid Glass themes, streaks, analytics, focus timer, and offline PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
