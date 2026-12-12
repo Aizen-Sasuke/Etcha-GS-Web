@@ -54,7 +54,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 glass-modal space-y-5"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:pb-5 glass-modal space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

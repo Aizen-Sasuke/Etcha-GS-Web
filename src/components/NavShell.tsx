@@ -152,7 +152,7 @@ export const NavShell: React.FC<NavShellProps> = ({
       </aside>
 
       {/* Main Content Container */}
-      <main className="mx-auto min-h-screen w-full px-4 pt-4 pb-32 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-64 lg:pr-8">
+      <main className="mx-auto min-h-screen w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-36 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-64 lg:pr-8">
         {!isOnline && (
           <div
             className="mb-3 flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-medium glass-subtle"
@@ -166,12 +166,12 @@ export const NavShell: React.FC<NavShellProps> = ({
       </main>
 
       {/* Mobile Floating Primary + FAB & Liquid Glass Bottom Dock (< 768px) */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(12px,env(safe-area-inset-bottom))] md:hidden">
-        <div className="mb-2.5 flex w-full max-w-md items-center justify-end gap-2">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(10px,env(safe-area-inset-bottom))] md:hidden">
+        <div className="mb-2 flex w-full max-w-md items-center justify-end gap-2">
           {!isInstalled && (isInstallable || isIOS) && (
             <button
               onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
-              className="pointer-events-auto flex h-11 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold shadow-lg glass-dock"
+              className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg glass-dock"
               style={{ color: theme.textPrimary }}
             >
               <Download className="h-3.5 w-3.5" />
@@ -181,19 +181,19 @@ export const NavShell: React.FC<NavShellProps> = ({
           <button
             onClick={onNewHabit}
             aria-label="Create new habit"
-            className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full shadow-xl transition-transform active:scale-95"
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-xl transition-transform active:scale-95"
             style={{
               backgroundColor: theme.primary,
               color: onPrimary,
             }}
           >
-            <Plus className="h-6 w-6" />
+            <Plus className="h-5 w-5" />
           </button>
         </div>
 
         <nav
           aria-label="Mobile Navigation"
-          className="pointer-events-auto grid w-full max-w-md grid-cols-4 items-center rounded-[26px] px-2 py-1.5 glass-dock"
+          className="pointer-events-auto grid w-full max-w-md grid-cols-4 items-center rounded-[24px] px-2 py-1 glass-dock"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;

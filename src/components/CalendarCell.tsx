@@ -224,7 +224,7 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
             />
           </div>
         ) : isCompletedVisual && checkmarkStyle === 'bar' ? (
-          <div className="flex w-7 flex-col items-center gap-1">
+          <div className="flex w-6 flex-col items-center gap-1">
             <span className="text-xs font-bold tabular-nums">{dayNum}</span>
             <span
               className="h-1 w-full rounded-full"
@@ -258,18 +258,22 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
         )}
       </div>
 
-      {/* Corner badges — tucked cleanly inside cell bounds */}
+      {/* Corner badges — positioned safely inside shape bounds */}
       {!isFuture && (moodEmoji || isFrozen || hasNotes) && (
         <span
           className={`pointer-events-none absolute z-10 flex items-center gap-0.5 ${
-            isCurvedOrDiamond ? 'bottom-0.5 right-1/2 translate-x-1/2' : 'top-1 right-1'
+            cellShape === 'diamond'
+              ? 'top-[12%] left-1/2 -translate-x-1/2'
+              : cellShape === 'circle' || cellShape === 'pill'
+              ? 'top-1 right-1.5'
+              : 'top-1 right-1'
           }`}
         >
           {isFrozen && (
             <Snowflake className="h-2.5 w-2.5 text-sky-400" />
           )}
           {moodEmoji && (
-            <span className="text-[10px] leading-none">{moodEmoji}</span>
+            <span className="text-[9px] leading-none">{moodEmoji}</span>
           )}
           {!moodEmoji && hasNotes && (
             <span

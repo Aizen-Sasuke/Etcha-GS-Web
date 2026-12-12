@@ -411,10 +411,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
           <button
             onClick={onOpenSupporterVault}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold tabular-nums glass-elevated"
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold tabular-nums whitespace-nowrap glass-elevated"
             style={{ color: theme.textPrimary }}
             title="Streak Freeze Vault"
           >
@@ -427,7 +427,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <button
             onClick={onOpenFocusTimer}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold glass-elevated"
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap glass-elevated"
             style={{ color: theme.textPrimary }}
           >
             <Timer className="h-4 w-4" style={{ color: accentSafe }} />
@@ -436,7 +436,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <button
             onClick={() => onQuickCheckIn(current, null)}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold shadow-sm transition-transform active:scale-95"
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold whitespace-nowrap shadow-sm transition-transform active:scale-95"
             style={{
               backgroundColor: habitAccent,
               color: contrastOn(habitAccent),
@@ -450,7 +450,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Two-Pane Responsive Body */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
         {/* LEFT PANE: Switcher + Today's Routine Queue + Today Status */}
-        <div className="space-y-5 lg:col-span-5">
+        <div className="min-w-0 space-y-5 lg:col-span-5">
           {/* Habit Switcher Bar */}
           <section className="rounded-3xl p-4 glass-card space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -600,7 +600,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </p>
               </div>
 
-              <div className="text-right">
+              <div className="shrink-0 text-right">
                 <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
                   Habit Strength
                 </p>
@@ -610,7 +610,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   {currentMetrics.strengthScore}% · {currentMetrics.strengthLabel}
                 </p>
-                <div className="mt-1.5 h-2 w-28 overflow-hidden rounded-full glass-subtle">
+                <div className="mt-1.5 ml-auto h-2 w-28 overflow-hidden rounded-full glass-subtle">
                   <div
                     className="h-full rounded-full transition-all duration-300"
                     style={{
@@ -674,10 +674,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             {/* Primary Actions Row */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 onClick={() => onQuickCheckIn(current, null)}
-                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-sm transition-transform active:scale-[0.98] sm:col-span-1"
+                className="col-span-2 flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm transition-transform active:scale-[0.98]"
                 style={{
                   backgroundColor: habitAccent,
                   color: contrastOn(habitAccent),
@@ -690,25 +690,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     ? `Done (${currentMetrics.todayCount}/${current.targetCount})`
                     : current.targetCount > 1
                     ? `Check In (${currentMetrics.todayCount}/${current.targetCount})`
-                    : 'Check In'}
+                    : 'Check In Today'}
                 </span>
               </button>
 
               <button
                 onClick={() => onOpenJournal(todayStr)}
-                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium glass-subtle"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-xs sm:text-sm font-medium whitespace-nowrap glass-subtle"
                 style={{ color: theme.textPrimary }}
               >
-                <BookOpen className="h-4 w-4" style={{ color: accentSafe }} />
+                <BookOpen className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
                 <span>Daily Journal</span>
               </button>
 
               <button
                 onClick={onOpenFocusTimer}
-                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium glass-subtle"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-xs sm:text-sm font-medium whitespace-nowrap glass-subtle"
                 style={{ color: theme.textPrimary }}
               >
-                <Timer className="h-4 w-4" style={{ color: accentSafe }} />
+                <Timer className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
                 <span>Start Focus</span>
               </button>
             </div>
@@ -831,7 +831,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {/* RIGHT PANE: Interactive Monthly / Week Calendar */}
-        <section className="rounded-3xl p-5 glass-card space-y-4 lg:col-span-7">
+        <section className="min-w-0 rounded-3xl p-5 glass-card space-y-4 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               {calendarMode === 'month' && (

@@ -148,7 +148,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 glass-modal space-y-5"
+        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:pb-5 glass-modal space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

@@ -347,30 +347,32 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </h2>
                 <TrendingUp className="h-4 w-4" style={{ color: habitAccentSafe }} />
               </div>
-              <div className="flex h-40 items-end gap-1.5 pt-4">
+              <div className="flex h-44 items-end gap-1.5 pt-2">
                 {monthlyData.months.map((m) => {
-                  const hPct = Math.max(4, Math.round((m.count / monthlyData.max) * 100));
+                  const hPct = Math.max(6, Math.round((m.count / monthlyData.max) * 100));
                   return (
                     <div
                       key={m.label}
-                      className="flex flex-1 flex-col items-center justify-end gap-1.5 h-full"
+                      className="flex h-full flex-1 flex-col items-center gap-1.5"
                     >
                       <span
-                        className="text-[10px] font-semibold tabular-nums"
+                        className="h-4 text-[10px] font-semibold tabular-nums leading-4"
                         style={{ color: theme.textSecondary }}
                       >
                         {m.count > 0 ? m.count : ''}
                       </span>
-                      <div
-                        className="w-full rounded-t-lg transition-all duration-300"
-                        style={{
-                          height: `${m.count > 0 ? hPct : 4}%`,
-                          backgroundColor:
-                            m.count > 0
-                              ? habitAccent
-                              : rgba(theme.border, 0.14),
-                        }}
-                      />
+                      <div className="flex w-full flex-1 items-end">
+                        <div
+                          className="w-full rounded-t-lg transition-all duration-300"
+                          style={{
+                            height: `${m.count > 0 ? hPct : 5}%`,
+                            backgroundColor:
+                              m.count > 0
+                                ? habitAccent
+                                : rgba(theme.border, 0.14),
+                          }}
+                        />
+                      </div>
                       <span
                         className="text-[10px] font-medium"
                         style={{ color: theme.textSecondary }}
@@ -391,29 +393,31 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </h2>
                 <Flame className="h-4 w-4" style={{ color: habitAccentSafe }} />
               </div>
-              <div className="flex h-40 items-end gap-2.5 pt-4">
+              <div className="flex h-44 items-end gap-2.5 pt-2">
                 {dowData.labels.map((lbl, idx) => {
                   const val = dowData.counts[idx];
                   const hPct = Math.max(6, Math.round((val / dowData.max) * 100));
                   return (
                     <div
                       key={lbl}
-                      className="flex flex-1 flex-col items-center justify-end gap-1.5 h-full"
+                      className="flex h-full flex-1 flex-col items-center gap-1.5"
                     >
                       <span
-                        className="text-[10px] font-semibold tabular-nums"
+                        className="h-4 text-[10px] font-semibold tabular-nums leading-4"
                         style={{ color: theme.textSecondary }}
                       >
                         {val > 0 ? val : ''}
                       </span>
-                      <div
-                        className="w-full rounded-t-xl transition-all duration-300"
-                        style={{
-                          height: `${val > 0 ? hPct : 5}%`,
-                          backgroundColor:
-                            val > 0 ? habitAccent : rgba(theme.border, 0.14),
-                        }}
-                      />
+                      <div className="flex w-full flex-1 items-end">
+                        <div
+                          className="w-full rounded-t-xl transition-all duration-300"
+                          style={{
+                            height: `${val > 0 ? hPct : 5}%`,
+                            backgroundColor:
+                              val > 0 ? habitAccent : rgba(theme.border, 0.14),
+                          }}
+                        />
+                      </div>
                       <span
                         className="text-[11px] font-medium"
                         style={{ color: theme.textSecondary }}
