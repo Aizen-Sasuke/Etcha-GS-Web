@@ -32,7 +32,7 @@ export function triggerNotification(title: string, body: string): void {
     try {
       new Notification(title, {
         body,
-        icon: '/pwa-192x192.png',
+        icon: `${import.meta.env.BASE_URL}pwa-192x192.png`,
       });
     } catch {
       // Ignore notification construction failure in restricted contexts

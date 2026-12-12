@@ -2,44 +2,60 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 export default defineConfig(() => {
-  const base = process.env.VITE_BASE_PATH || '/';
+  const rawBase = process.env.VITE_BASE_PATH || '/';
+  const base = rawBase.replace(/\/+/g, '/');
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+
   return {
-    base,
+    base: normalizedBase,
+    build: {
+      chunkSizeWarningLimit: 1000,
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
         manifest: {
-          id: '/',
+          id: normalizedBase,
           name: 'Etcha — Habit & Routine Tracker',
           short_name: 'Etcha',
-          description: 'Local-first Habit & Routine Tracker with Liquid Glass themes, streaks, analytics, and focus timer.',
+          description:
+            'Local-first Habit & Routine Tracker with Liquid Glass themes, streaks, analytics, and focus timer.',
           theme_color: '#EBE4D3',
           background_color: '#EBE4D3',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: normalizedBase,
+          scope: normalizedBase,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${normalizedBase}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${normalizedBase}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${normalizedBase}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
