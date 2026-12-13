@@ -37,6 +37,7 @@ import { DayDetailSheet } from './components/modals/DayDetailSheet';
 import { DailyJournalModal } from './components/modals/DailyJournalModal';
 import { FocusTimerSheet } from './components/modals/FocusTimerSheet';
 import { BackupModal } from './components/modals/BackupModal';
+import { CrossDeviceSyncModal } from './components/modals/CrossDeviceSyncModal';
 import { SupporterVaultModal } from './components/modals/SupporterVaultModal';
 import {
   ArchivedHabitsModal,
@@ -50,6 +51,7 @@ import {
   parseMoodFromNotes,
 } from './utils/habits';
 import { playFocusChime, triggerNotification } from './utils/celebrations';
+import { decodeSyncInput, SYNC_HASH_PREFIX } from './utils/syncLink';
 
 function defaultFocusSession(trackerId: string): FocusSessionState {
   return {
@@ -95,6 +97,9 @@ export default function App() {
   const [journalDateTarget, setJournalDateTarget] = useState<string | null>(null);
   const [showFocusTimer, setShowFocusTimer] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [incomingSyncPreview, setIncomingSyncPreview] =
+    useState<ParsedBackupPreview | null>(null);
   const [showSupporterVault, setShowSupporterVault] = useState(false);
   const [showArchivedModal, setShowArchivedModal] = useState(false);
   const [showVacationModal, setShowVacationModal] = useState(false);
@@ -143,6 +148,28 @@ export default function App() {
       setReady(true);
     });
   }, [reloadFromDb]);
+
+  // Detect incoming #etcha-sync=... URL hash from QR / link transfer
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash || !hash.includes(SYNC_HASH_PREFIX)) return;
+    void (async () => {
+      try {
+        const jsonText = await decodeSyncInput(hash);
+        const preview = parseBackupJson(jsonText);
+        setIncomingSyncPreview(preview);
+        setShowSyncModal(true);
+      } catch {
+        // ignore malformed hash payload
+      } finally {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search
+        );
+      }
+    })();
+  }, []);
 
   // Preference helper
   const updatePref = useCallback(
@@ -458,7 +485,10 @@ export default function App() {
       else if (showVacationModal) setShowVacationModal(false);
       else if (showArchivedModal) setShowArchivedModal(false);
       else if (showSupporterVault) setShowSupporterVault(false);
-      else if (showBackupModal) setShowBackupModal(false);
+      else if (showSyncModal) {
+        setShowSyncModal(false);
+        setIncomingSyncPreview(null);
+      } else if (showBackupModal) setShowBackupModal(false);
       else if (showFocusTimer) setShowFocusTimer(false);
       else if (journalDateTarget) setJournalDateTarget(null);
       else if (dayDetailTarget) setDayDetailTarget(null);
@@ -477,6 +507,7 @@ export default function App() {
     showFocusTimer,
     showPastLogModal,
     showSupporterVault,
+    showSyncModal,
     showThemeStudio,
     showTypographyStudio,
     showVacationModal,
@@ -596,6 +627,7 @@ export default function App() {
           }
           setShowFocusTimer(true);
         }}
+        onOpenSync={() => setShowSyncModal(true)}
         focusActive={focusSession.isRunning}
         isSupporter={prefs.is_supporter === 'true'}
         supporterBadgeEnabled={prefs.supporter_badge_enabled !== 'false'}
@@ -682,6 +714,7 @@ export default function App() {
             onOpenVacationModal={() => setShowVacationModal(true)}
             onOpenArchivedModal={() => setShowArchivedModal(true)}
             onOpenBackupModal={() => setShowBackupModal(true)}
+            onOpenSyncModal={() => setShowSyncModal(true)}
             onOpenSupporterModal={() => setShowSupporterVault(true)}
             onReloadDemo={() => {
               void reloadDemoHabit().then(() => reloadFromDb());
@@ -856,7 +889,22 @@ export default function App() {
             await applyBackupImport(preview.payload, mode);
             await reloadFromDb();
           }}
+          onOpenSyncModal={() => setShowSyncModal(true)}
           onClose={() => setShowBackupModal(false)}
+        />
+      )}
+
+      {showSyncModal && (
+        <CrossDeviceSyncModal
+          initialPreview={incomingSyncPreview}
+          onApplyImport={async (preview: ParsedBackupPreview, mode) => {
+            await applyBackupImport(preview.payload, mode);
+            await reloadFromDb();
+          }}
+          onClose={() => {
+            setShowSyncModal(false);
+            setIncomingSyncPreview(null);
+          }}
         />
       )}
 

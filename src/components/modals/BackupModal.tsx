@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Cloud,
   Download,
   FileSpreadsheet,
   History,
@@ -35,6 +36,7 @@ interface BackupModalProps {
     preview: ParsedBackupPreview,
     mode: 'merge' | 'replace'
   ) => Promise<void>;
+  onOpenSyncModal: () => void;
   onClose: () => void;
 }
 
@@ -47,6 +49,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   onRestoreSnapshot,
   onDeleteSnapshot,
   onApplyImport,
+  onOpenSyncModal,
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
@@ -288,6 +291,29 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   Selected habit entries only
                 </p>
               </div>
+            </button>
+
+            <button
+              onClick={() => {
+                onClose();
+                onOpenSyncModal();
+              }}
+              className="sm:col-span-2 flex min-h-[52px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-elevated"
+            >
+              <div className="flex items-center gap-3">
+                <Cloud className="h-5 w-5" style={{ color: accentSafe }} />
+                <div>
+                  <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                    Cross-Device Sync (Google Drive &amp; QR Link)
+                  </p>
+                  <p className="text-xs" style={{ color: theme.textSecondary }}>
+                    Sync between desktop and phone automatically or via QR code
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-semibold" style={{ color: accentSafe }}>
+                Open
+              </span>
             </button>
           </div>
 

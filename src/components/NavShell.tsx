@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   BarChart3,
   Clock,
+  Cloud,
   Download,
   Home,
   Plus,
@@ -20,6 +21,7 @@ interface NavShellProps {
   onSelectTab: (tab: MainTab) => void;
   onNewHabit: () => void;
   onOpenFocusTimer: () => void;
+  onOpenSync: () => void;
   focusActive: boolean;
   isSupporter: boolean;
   supporterBadgeEnabled: boolean;
@@ -38,6 +40,7 @@ export const NavShell: React.FC<NavShellProps> = ({
   onSelectTab,
   onNewHabit,
   onOpenFocusTimer,
+  onOpenSync,
   focusActive,
   isSupporter,
   supporterBadgeEnabled,
@@ -122,6 +125,16 @@ export const NavShell: React.FC<NavShellProps> = ({
             <span className="hidden whitespace-nowrap lg:inline">
               {focusActive ? 'Focus Running' : 'Focus Timer'}
             </span>
+          </button>
+
+          <button
+            onClick={onOpenSync}
+            className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all lg:justify-start glass-subtle"
+            style={{ color: theme.textPrimary }}
+            title="Cross-Device Sync"
+          >
+            <Cloud className="h-5 w-5 shrink-0" />
+            <span className="hidden whitespace-nowrap lg:inline">Cloud Sync</span>
           </button>
 
           {!isInstalled && (isInstallable || isIOS) && (

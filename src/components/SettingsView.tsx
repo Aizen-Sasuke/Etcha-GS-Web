@@ -3,6 +3,7 @@ import {
   Archive,
   Bell,
   Clock,
+  Cloud,
   Crown,
   Database,
   Download,
@@ -41,6 +42,7 @@ interface SettingsViewProps {
   onOpenVacationModal: () => void;
   onOpenArchivedModal: () => void;
   onOpenBackupModal: () => void;
+  onOpenSyncModal: () => void;
   onOpenSupporterModal: () => void;
   onReloadDemo: () => void;
   onClearDemo: () => void;
@@ -57,6 +59,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenVacationModal,
   onOpenArchivedModal,
   onOpenBackupModal,
+  onOpenSyncModal,
   onOpenSupporterModal,
   onReloadDemo,
   onClearDemo,
@@ -394,13 +397,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <button
+            onClick={onOpenSyncModal}
+            className="sm:col-span-2 flex min-h-[58px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-elevated"
+          >
+            <div className="flex items-center gap-3">
+              <Cloud className="h-5 w-5 shrink-0" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                  Cross-Device Sync (Drive &amp; QR)
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  Sync across phone &amp; desktop via Google Drive or instant QR link
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 text-xs font-semibold" style={{ color: accentSafe }}>
+              Sync
+            </span>
+          </button>
+
+          <button
             onClick={onOpenBackupModal}
             className="flex min-h-[56px] items-center gap-3 rounded-2xl p-3.5 text-left glass-subtle"
           >
             <Database className="h-5 w-5 shrink-0" style={{ color: accentSafe }} />
             <div>
               <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
-                Snapshots & Backup
+                Snapshots &amp; Backup
               </p>
               <p className="text-xs" style={{ color: theme.textSecondary }}>
                 Etcha JSON v3, CSV export, browser restore points
