@@ -53,7 +53,7 @@ export const NavShell: React.FC<NavShellProps> = ({
       {/* Desktop Floating Left Navigation Rail (>= 768px) */}
       <aside
         aria-label="Primary Navigation"
-        className="fixed left-4 top-4 bottom-4 z-30 hidden w-20 flex-col items-center justify-between rounded-[28px] py-5 md:flex lg:w-56 lg:items-stretch lg:px-4 glass-dock"
+        className="fixed left-4 top-4 bottom-4 z-30 hidden w-20 flex-col items-center justify-between overflow-y-auto no-scrollbar rounded-[28px] py-5 md:flex lg:w-56 lg:items-stretch lg:px-4 glass-dock"
       >
         <div className="flex flex-col gap-6">
           {/* Brand */}
@@ -152,7 +152,7 @@ export const NavShell: React.FC<NavShellProps> = ({
       </aside>
 
       {/* Main Content Container */}
-      <main className="mx-auto min-h-screen w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-36 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-64 lg:pr-8">
+      <main className="mx-auto min-h-screen w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-36 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-[268px] lg:pr-8">
         {!isOnline && (
           <div
             className="mb-3 flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-medium glass-subtle"

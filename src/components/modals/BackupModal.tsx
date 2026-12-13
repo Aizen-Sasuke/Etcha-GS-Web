@@ -198,6 +198,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   </p>
                 </div>
               </div>
+              {importPreview.entryCount === 0 && (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  Note: This backup file itself contains 0 habit log entries (only settings/habits).
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => void handleConfirmImport('merge')}

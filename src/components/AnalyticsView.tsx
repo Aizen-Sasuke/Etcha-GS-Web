@@ -181,7 +181,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     current.frequencyType === 'weekly_quota' ? 'wk' : 'd';
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <div className="mx-auto max-w-6xl space-y-5">
       {/* Header + Habit Selector */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -431,69 +431,72 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
 
-          {/* Streak Milestones */}
-          <div className="rounded-3xl p-5 glass-card space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                Streak Milestones
-              </h2>
-              <Award className="h-4 w-4" style={{ color: habitAccentSafe }} />
-            </div>
-            <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-8">
-              {milestones.map((m) => {
-                const unlocked = metrics.bestStreak >= m;
-                return (
-                  <div
-                    key={m}
-                    className="flex flex-col items-center justify-center rounded-2xl p-3 text-center transition-all"
-                    style={{
-                      backgroundColor: unlocked
-                        ? rgba(habitAccent, 0.18)
-                        : rgba(theme.border, theme.isDark ? 0.1 : 0.05),
-                      border: `1px solid ${
-                        unlocked ? habitAccent : rgba(theme.border, 0.14)
-                      }`,
-                      opacity: unlocked ? 1 : 0.55,
-                    }}
-                  >
-                    <span className="text-base">{unlocked ? '🏆' : '🔒'}</span>
-                    <span
-                      className="mt-1 text-xs font-bold tabular-nums"
-                      style={{ color: theme.textPrimary }}
+          {/* Milestones & Insights side-by-side on desktop */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
+            {/* Streak Milestones */}
+            <div className="rounded-3xl p-5 glass-card space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                  Streak Milestones
+                </h2>
+                <Award className="h-4 w-4" style={{ color: habitAccentSafe }} />
+              </div>
+              <div className="grid grid-cols-4 gap-2.5">
+                {milestones.map((m) => {
+                  const unlocked = metrics.bestStreak >= m;
+                  return (
+                    <div
+                      key={m}
+                      className="flex flex-col items-center justify-center rounded-2xl p-3 text-center transition-all"
+                      style={{
+                        backgroundColor: unlocked
+                          ? rgba(habitAccent, 0.18)
+                          : rgba(theme.border, theme.isDark ? 0.1 : 0.05),
+                        border: `1px solid ${
+                          unlocked ? habitAccent : rgba(theme.border, 0.14)
+                        }`,
+                        opacity: unlocked ? 1 : 0.55,
+                      }}
                     >
-                      {m}
-                      {milestoneUnit}
-                    </span>
-                  </div>
-                );
-              })}
+                      <span className="text-base">{unlocked ? '🏆' : '🔒'}</span>
+                      <span
+                        className="mt-1 text-xs font-bold tabular-nums"
+                        style={{ color: theme.textPrimary }}
+                      >
+                        {m}
+                        {milestoneUnit}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          {/* Behavioral & Habit Correlation Insights */}
-          <div className="rounded-3xl p-5 glass-card space-y-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4" style={{ color: habitAccentSafe }} />
-              <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                Behavioral & Habit Correlation Insights
-              </h2>
-            </div>
-            <div className="space-y-2">
-              {insights.map((line, i) => (
-                <div
-                  key={i}
-                  className="rounded-2xl px-4 py-3 text-sm glass-subtle"
-                  style={{ color: theme.textPrimary }}
-                >
-                  {line}
-                </div>
-              ))}
+            {/* Behavioral & Habit Correlation Insights */}
+            <div className="rounded-3xl p-5 glass-card space-y-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                  Behavioral & Habit Correlation Insights
+                </h2>
+              </div>
+              <div className="space-y-2.5">
+                {insights.map((line, i) => (
+                  <div
+                    key={i}
+                    className="rounded-2xl px-4 py-3 text-sm glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    {line}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
       ) : (
         /* Tab 2: Year Heatmap */
-        <div className="rounded-3xl p-5 glass-card space-y-4">
+        <div className="rounded-3xl p-5 glass-card space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
@@ -514,40 +517,49 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
 
           <div className="overflow-x-auto pb-2">
-            <div className="inline-flex gap-1">
-              {heatmap.weeks.map((week, wIdx) => (
-                <div key={wIdx} className="flex flex-col gap-1">
-                  {week.map((cell) => {
-                    if (!cell.inRange) {
-                      return <div key={cell.date} className="h-3.5 w-3.5" />;
-                    }
-                    const intensity =
-                      cell.count === 0
-                        ? 0
-                        : Math.min(1, 0.35 + (cell.count / Math.max(1, current.targetCount)) * 0.65);
+            <div className="inline-flex items-start gap-2 md:gap-3">
+              <div className="hidden sm:flex flex-col gap-1 lg:gap-1.5 pt-0.5 text-[10px] font-medium" style={{ color: theme.textSecondary }}>
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+                  <div key={d} className="flex h-3.5 lg:h-4 items-center">
+                    {d}
+                  </div>
+                ))}
+              </div>
+              <div className="inline-flex gap-1 lg:gap-1.5">
+                {heatmap.weeks.map((week, wIdx) => (
+                  <div key={wIdx} className="flex flex-col gap-1 lg:gap-1.5">
+                    {week.map((cell) => {
+                      if (!cell.inRange) {
+                        return <div key={cell.date} className="h-3.5 w-3.5 lg:h-4 lg:w-4" />;
+                      }
+                      const intensity =
+                        cell.count === 0
+                          ? 0
+                          : Math.min(1, 0.35 + (cell.count / Math.max(1, current.targetCount)) * 0.65);
 
-                    return (
-                      <button
-                        key={cell.date}
-                        onClick={() =>
-                          setSelectedHeatDay({ date: cell.date, count: cell.count })
-                        }
-                        onMouseEnter={() =>
-                          setSelectedHeatDay({ date: cell.date, count: cell.count })
-                        }
-                        title={`${cell.date}: ${cell.count}`}
-                        className="h-3.5 w-3.5 rounded-[4px] transition-transform hover:scale-125"
-                        style={{
-                          backgroundColor:
-                            intensity === 0
-                              ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
-                              : rgba(habitAccent, intensity),
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
+                      return (
+                        <button
+                          key={cell.date}
+                          onClick={() =>
+                            setSelectedHeatDay({ date: cell.date, count: cell.count })
+                          }
+                          onMouseEnter={() =>
+                            setSelectedHeatDay({ date: cell.date, count: cell.count })
+                          }
+                          title={`${cell.date}: ${cell.count}`}
+                          className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px] transition-transform hover:scale-125"
+                          style={{
+                            backgroundColor:
+                              intensity === 0
+                                ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
+                                : rgba(habitAccent, intensity),
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 

@@ -199,33 +199,33 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
       <div className="relative z-10 flex flex-col items-center justify-center leading-none">
         {isCompletedVisual && checkmarkStyle === 'tick' ? (
           <div className="flex flex-col items-center">
-            <Check className="h-4 w-4 stroke-[2.75]" />
+            <Check className="h-4 w-4 md:h-5 md:w-5 stroke-[2.75]" />
             {!isCurvedOrDiamond && (
-              <span className="mt-0.5 text-[10px] font-semibold tabular-nums opacity-85">
+              <span className="mt-0.5 text-[10px] md:text-[11px] font-semibold tabular-nums opacity-85">
                 {dayNum}
               </span>
             )}
           </div>
         ) : isCompletedVisual && checkmarkStyle === 'cross' ? (
           <div className="flex flex-col items-center">
-            <X className="h-4 w-4 stroke-[2.75]" />
+            <X className="h-4 w-4 md:h-5 md:w-5 stroke-[2.75]" />
             {!isCurvedOrDiamond && (
-              <span className="mt-0.5 text-[10px] font-semibold tabular-nums opacity-85">
+              <span className="mt-0.5 text-[10px] md:text-[11px] font-semibold tabular-nums opacity-85">
                 {dayNum}
               </span>
             )}
           </div>
         ) : isCompletedVisual && checkmarkStyle === 'dot' ? (
           <div className="flex flex-col items-center gap-1">
-            <span className="text-xs font-bold tabular-nums">{dayNum}</span>
+            <span className="text-xs md:text-sm font-bold tabular-nums">{dayNum}</span>
             <span
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: fillColor }}
             />
           </div>
         ) : isCompletedVisual && checkmarkStyle === 'bar' ? (
-          <div className="flex w-6 flex-col items-center gap-1">
-            <span className="text-xs font-bold tabular-nums">{dayNum}</span>
+          <div className="flex w-6 md:w-8 flex-col items-center gap-1">
+            <span className="text-xs md:text-sm font-bold tabular-nums">{dayNum}</span>
             <span
               className="h-1 w-full rounded-full"
               style={{ backgroundColor: fillColor }}
@@ -233,13 +233,13 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
           </div>
         ) : isCompletedVisual && checkmarkStyle === 'number' ? (
           <div className="flex flex-col items-center">
-            <span className="text-xs font-bold tabular-nums">
+            <span className="text-xs md:text-sm font-bold tabular-nums">
               {count > 1 ? `${count}×` : dayNum}
             </span>
           </div>
         ) : (
           <span
-            className={`text-xs tabular-nums ${
+            className={`text-xs md:text-sm tabular-nums ${
               isToday ? 'font-bold' : 'font-semibold'
             }`}
           >
@@ -250,7 +250,7 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
         {/* Partial progress indicator */}
         {partial && (
           <span
-            className="mt-0.5 text-[9px] font-bold tabular-nums"
+            className="mt-0.5 text-[9px] md:text-[10px] font-bold tabular-nums"
             style={{ color: theme.textPrimary }}
           >
             {count}/{targetCount}
@@ -270,10 +270,10 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
           }`}
         >
           {isFrozen && (
-            <Snowflake className="h-2.5 w-2.5 text-sky-400" />
+            <Snowflake className="h-2.5 w-2.5 md:h-3 md:w-3 text-sky-400" />
           )}
           {moodEmoji && (
-            <span className="text-[9px] leading-none">{moodEmoji}</span>
+            <span className="text-[9px] md:text-[11px] leading-none">{moodEmoji}</span>
           )}
           {!moodEmoji && hasNotes && (
             <span

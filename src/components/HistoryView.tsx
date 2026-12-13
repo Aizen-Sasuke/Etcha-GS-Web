@@ -102,7 +102,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   }, [filteredEntries]);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
+    <div className="mx-auto max-w-6xl space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -124,10 +124,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </button>
       </div>
 
-      {/* Filters Panel */}
-      <section className="rounded-3xl p-4 glass-card space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="relative flex-1">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+        {/* Filters Sidebar */}
+        <section className="min-w-0 rounded-3xl p-4 glass-card space-y-4 lg:sticky lg:top-6 lg:col-span-4">
+          <div className="relative">
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
               style={{ color: theme.textSecondary }}
@@ -136,7 +136,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search notes, YYYY-MM-DD, or habit name..."
+              placeholder="Search notes, YYYY-MM-DD, or habit..."
               className="min-h-[42px] w-full rounded-2xl pl-10 pr-4 text-sm glass-subtle"
               style={{ color: theme.textPrimary }}
             />
@@ -146,7 +146,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             value={habitFilter}
             onChange={(e) => setHabitFilter(e.target.value)}
             aria-label="Filter by habit"
-            className="min-h-[42px] rounded-2xl px-3.5 text-xs font-semibold glass-subtle"
+            className="min-h-[42px] w-full rounded-2xl px-3.5 text-xs font-semibold glass-subtle"
             style={{ color: theme.textPrimary }}
           >
             <option value="all">All Habits</option>
@@ -156,11 +156,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </option>
             ))}
           </select>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Range chips */}
-          <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+          <div className="grid grid-cols-2 gap-1 rounded-xl p-1 glass-subtle">
             {(
               [
                 { id: 'all', label: 'All Time' },
@@ -174,7 +172,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <button
                   key={r.id}
                   onClick={() => setRange(r.id)}
-                  className="min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
+                  className="min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
                   style={{
                     backgroundColor: active ? theme.primary : 'transparent',
                     color: active ? onPrimary : theme.textSecondary,
@@ -190,7 +188,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setNotesOnly((v) => !v)}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
               style={{
                 backgroundColor: notesOnly
                   ? rgba(theme.primary, 0.18)
@@ -214,7 +212,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     setMoodFilter((prev) => (prev === m.emoji ? null : m.emoji))
                   }
                   title={m.label}
-                  className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-xl px-2 text-sm"
+                  className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl px-2 text-sm"
                   style={{
                     backgroundColor: active
                       ? rgba(theme.primary, 0.2)
@@ -229,104 +227,116 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               );
             })}
           </div>
-        </div>
 
-        {/* Live Filtered Summary */}
-        <div
-          className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium tabular-nums"
-          style={{ color: theme.textSecondary }}
-        >
-          <span>
-            Total Count: <strong style={{ color: theme.textPrimary }}>{summary.totalCount}</strong>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            Active Days: <strong style={{ color: theme.textPrimary }}>{summary.activeDays}</strong>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            With Notes: <strong style={{ color: theme.textPrimary }}>{summary.withNotes}</strong>
-          </span>
-        </div>
-      </section>
+          {/* Live Filtered Summary */}
+          <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="rounded-2xl p-2.5 text-center glass-subtle">
+              <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+                Count
+              </p>
+              <p className="text-base font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {summary.totalCount}
+              </p>
+            </div>
+            <div className="rounded-2xl p-2.5 text-center glass-subtle">
+              <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+                Days
+              </p>
+              <p className="text-base font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {summary.activeDays}
+              </p>
+            </div>
+            <div className="rounded-2xl p-2.5 text-center glass-subtle">
+              <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+                Notes
+              </p>
+              <p className="text-base font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                {summary.withNotes}
+              </p>
+            </div>
+          </div>
+        </section>
 
-      {/* Log Cards */}
-      {filteredEntries.length === 0 ? (
-        <div className="rounded-3xl p-10 text-center glass-card">
-          <p className="text-sm font-medium" style={{ color: theme.textSecondary }}>
-            No log entries match your current filters.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {filteredEntries.map((entry) => {
-            const tracker = trackerMap.get(entry.trackerId);
-            const { mood, text } = parseMoodFromNotes(entry.notes);
-            const tAccent = tracker?.accentColor || theme.primary;
-            return (
-              <div
-                key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
-                className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
+        {/* Log Cards Feed */}
+        <div className="min-w-0 lg:col-span-8">
+          {filteredEntries.length === 0 ? (
+            <div className="rounded-3xl p-10 text-center glass-card">
+              <p className="text-sm font-medium" style={{ color: theme.textSecondary }}>
+                No log entries match your current filters.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredEntries.map((entry) => {
+                const tracker = trackerMap.get(entry.trackerId);
+                const { mood, text } = parseMoodFromNotes(entry.notes);
+                const tAccent = tracker?.accentColor || theme.primary;
+                return (
                   <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
-                    style={{ backgroundColor: rgba(tAccent, 0.14) }}
+                    key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
+                    className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
                   >
-                    {tracker?.icon ?? '✨'}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                        {tracker?.title ?? entry.trackerId}
-                      </span>
-                      <span className="text-xs" style={{ color: theme.textSecondary }}>
-                        {formatDisplayDate(entry.dateString)}
-                      </span>
-                      {mood && <span className="text-sm">{mood}</span>}
-                    </div>
-                    <p
-                      className="mt-0.5 text-xs font-semibold tabular-nums"
-                      style={{ color: accentSafe }}
-                    >
-                      Count: {entry.count}
-                      {tracker ? ` / ${tracker.targetCount}` : ''}
-                    </p>
-                    {text.trim() && (
-                      <p
-                        className="mt-1.5 text-sm leading-relaxed"
-                        style={{ color: theme.textPrimary }}
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
+                        style={{ backgroundColor: rgba(tAccent, 0.14) }}
                       >
-                        {text}
-                      </p>
-                    )}
-                  </div>
-                </div>
+                        {tracker?.icon ?? '✨'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                            {tracker?.title ?? entry.trackerId}
+                          </span>
+                          <span className="text-xs" style={{ color: theme.textSecondary }}>
+                            {formatDisplayDate(entry.dateString)}
+                          </span>
+                          {mood && <span className="text-sm">{mood}</span>}
+                        </div>
+                        <p
+                          className="mt-0.5 text-xs font-semibold tabular-nums"
+                          style={{ color: accentSafe }}
+                        >
+                          Count: {entry.count}
+                          {tracker ? ` / ${tracker.targetCount}` : ''}
+                        </p>
+                        {text.trim() && (
+                          <p
+                            className="mt-1.5 text-sm leading-relaxed"
+                            style={{ color: theme.textPrimary }}
+                          >
+                            {text}
+                          </p>
+                        )}
+                      </div>
+                    </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  {tracker && (
-                    <button
-                      onClick={() => onEditEntry(tracker, entry.dateString)}
-                      aria-label="Edit log"
-                      className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
-                      style={{ color: theme.textPrimary }}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                  )}
-                  <button
-                    onClick={() => onDeleteEntry(entry)}
-                    aria-label="Delete log"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {tracker && (
+                        <button
+                          onClick={() => onEditEntry(tracker, entry.dateString)}
+                          aria-label="Edit log"
+                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+                          style={{ color: theme.textPrimary }}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => onDeleteEntry(entry)}
+                        aria-label="Delete log"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 };

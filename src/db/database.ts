@@ -325,81 +325,396 @@ export async function buildBackupPayload(): Promise<BackupPayload> {
   };
 }
 
-function sanitizeTracker(raw: Partial<Tracker>, idx: number): Tracker {
+function pickDefined<T>(...vals: T[]): T | undefined {
+  for (const v of vals) {
+    if (v !== undefined && v !== null) return v;
+  }
+  return undefined;
+}
+
+function parseMaybeJson(val: unknown): unknown {
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
+    (trimmed.startsWith('{') && trimmed.endsWith('}'))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return val;
+    }
+  }
+  return val;
+}
+
+function formatLocalYmd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function normalizeDateString(raw: unknown): string | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    // Support epoch days (e.g. Android LocalDate.toEpochDay() ~ 18000..25000), epoch seconds, or epoch ms
+    const ms =
+      raw > 1e12 ? raw : raw > 1e8 ? raw * 1000 : raw > 5000 ? raw * 86400000 : null;
+    if (ms === null) return null;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      return raw <= 1e8 ? d.toISOString().slice(0, 10) : formatLocalYmd(d);
+    }
+    return null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Matches YYYY-MM-DD or YYYY/MM/DD or ISO string starting with YYYY-MM-DD
+  const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = isoMatch[2].padStart(2, '0');
+    const d = isoMatch[3].padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  // Matches DD-MM-YYYY or DD/MM/YYYY
+  const dmyMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    const d = dmyMatch[1].padStart(2, '0');
+    const m = dmyMatch[2].padStart(2, '0');
+    const y = dmyMatch[3];
+    return `${y}-${m}-${d}`;
+  }
+  // Numeric timestamp string
+  if (/^\d{5,14}$/.test(trimmed)) {
+    return normalizeDateString(Number(trimmed));
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return formatLocalYmd(parsed);
+  }
+  return null;
+}
+
+function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracker {
+  // Unwrap Room @Relation style { tracker: { ... }, entries: [...] }
+  const rawObj =
+    rawInput.tracker && typeof rawInput.tracker === 'object'
+      ? { ...rawInput, ...(rawInput.tracker as Record<string, unknown>) }
+      : rawInput.habit && typeof rawInput.habit === 'object'
+      ? { ...rawInput, ...(rawInput.habit as Record<string, unknown>) }
+      : rawInput;
+
+  const rawType = String(pickDefined(rawObj.type, rawObj.habitType, rawObj.habit_type, 'good'));
+  const rawFreq = String(
+    pickDefined(rawObj.frequencyType, rawObj.frequency_type, rawObj.frequency, 'daily')
+  );
+  const rawTimeOfDay = String(
+    pickDefined(rawObj.timeOfDay, rawObj.time_of_day, 'anytime')
+  );
+
+  const rawArchived = pickDefined(rawObj.isArchived, rawObj.is_archived, rawObj.archived, false);
+  const rawReminder = pickDefined(rawObj.reminderEnabled, rawObj.reminder_enabled, false);
+
   return {
-    id: String(raw.id || `habit_${Date.now()}_${idx}`),
-    title: String(raw.title || 'Untitled Habit'),
-    icon: String(raw.icon || '✨'),
-    sortOrder: typeof raw.sortOrder === 'number' ? raw.sortOrder : idx,
-    accentColor: raw.accentColor ?? null,
+    id: String(pickDefined(rawObj.id, rawObj.trackerId, rawObj.tracker_id, `habit_${Date.now()}_${idx}`)),
+    title: String(pickDefined(rawObj.title, rawObj.name, 'Untitled Habit')),
+    icon: String(pickDefined(rawObj.icon, rawObj.emoji, '✨')),
+    sortOrder: Number(pickDefined(rawObj.sortOrder, rawObj.sort_order, idx)) || idx,
+    accentColor:
+      (pickDefined(rawObj.accentColor, rawObj.accent_color, null) as string | null) || null,
     type:
-      raw.type === 'bad' || raw.type === 'misc' || raw.type === 'good'
-        ? raw.type
+      rawType === 'bad' || rawType === 'misc' || rawType === 'good'
+        ? rawType
         : 'good',
-    frequencyType: normalizeFrequencyType(raw.frequencyType),
-    targetDays: String(raw.targetDays || 'MON,TUE,WED,THU,FRI,SAT,SUN'),
-    targetCount: Math.max(1, Number(raw.targetCount || 1)),
+    frequencyType: normalizeFrequencyType(rawFreq),
+    targetDays: String(
+      pickDefined(rawObj.targetDays, rawObj.target_days, 'MON,TUE,WED,THU,FRI,SAT,SUN')
+    ),
+    targetCount: Math.max(
+      1,
+      Number(pickDefined(rawObj.targetCount, rawObj.target_count, 1)) || 1
+    ),
     timeOfDay:
-      raw.timeOfDay === 'morning' ||
-      raw.timeOfDay === 'afternoon' ||
-      raw.timeOfDay === 'evening' ||
-      raw.timeOfDay === 'anytime'
-        ? raw.timeOfDay
+      rawTimeOfDay === 'morning' ||
+      rawTimeOfDay === 'afternoon' ||
+      rawTimeOfDay === 'evening' ||
+      rawTimeOfDay === 'anytime'
+        ? rawTimeOfDay
         : 'anytime',
-    weeklyTarget: Math.max(0, Math.min(7, Number(raw.weeklyTarget ?? 7))),
-    isArchived: Boolean(raw.isArchived),
-    reminderEnabled: Boolean(raw.reminderEnabled),
-    reminderTime: String(raw.reminderTime || '21:00'),
-    pausedUntilDate: raw.pausedUntilDate ?? null,
-    defaultFocusMinutes: Math.max(5, Math.min(180, Number(raw.defaultFocusMinutes ?? 25))),
+    weeklyTarget: Math.max(
+      0,
+      Math.min(7, Number(pickDefined(rawObj.weeklyTarget, rawObj.weekly_target, 7)) ?? 7)
+    ),
+    isArchived: rawArchived === true || rawArchived === 1 || rawArchived === 'true',
+    reminderEnabled: rawReminder === true || rawReminder === 1 || rawReminder === 'true',
+    reminderTime: String(pickDefined(rawObj.reminderTime, rawObj.reminder_time, '21:00')),
+    pausedUntilDate:
+      (pickDefined(rawObj.pausedUntilDate, rawObj.paused_until_date, null) as string | null) ||
+      null,
+    defaultFocusMinutes: Math.max(
+      5,
+      Math.min(
+        180,
+        Number(pickDefined(rawObj.defaultFocusMinutes, rawObj.default_focus_minutes, 25)) || 25
+      )
+    ),
+  };
+}
+
+function extractEntryFromRaw(
+  rawObj: Record<string, unknown>,
+  fallbackTrackerId: string
+): HabitEntry | null {
+  const dateString = normalizeDateString(
+    pickDefined(
+      rawObj.dateString,
+      rawObj.date_string,
+      rawObj.date,
+      rawObj.entryDate,
+      rawObj.entry_date,
+      rawObj.localDate,
+      rawObj.local_date,
+      rawObj.completedDate,
+      rawObj.completed_date,
+      rawObj.loggedDate,
+      rawObj.logged_date,
+      rawObj.epochDay,
+      rawObj.epoch_day,
+      rawObj.day,
+      rawObj.loggedAt,
+      rawObj.logged_at,
+      rawObj.completedAt,
+      rawObj.completed_at,
+      rawObj.timestamp
+    )
+  );
+  if (!dateString) return null;
+
+  const trackerId = String(
+    pickDefined(
+      rawObj.trackerId,
+      rawObj.tracker_id,
+      rawObj.habitId,
+      rawObj.habit_id,
+      fallbackTrackerId
+    )
+  );
+
+  const rawCompleted = pickDefined(rawObj.completed, rawObj.isCompleted, rawObj.is_completed);
+  const rawCount = pickDefined(
+    rawObj.count,
+    rawObj.value,
+    rawObj.completions,
+    rawCompleted !== undefined ? (rawCompleted ? 1 : 0) : 1
+  );
+  const count = Math.max(0, Number(rawCount) || 0);
+  const rawNotes = pickDefined(rawObj.notes, rawObj.note, rawObj.memo, rawObj.journal, null);
+  const notes =
+    rawNotes !== null && rawNotes !== undefined && String(rawNotes).length > 0
+      ? String(rawNotes)
+      : null;
+
+  const rawTs = pickDefined(
+    rawObj.timestamp,
+    rawObj.loggedAt,
+    rawObj.logged_at,
+    rawObj.completedAt,
+    rawObj.completed_at,
+    rawObj.createdAt,
+    rawObj.created_at,
+    rawObj.updatedAt,
+    rawObj.updated_at
+  );
+  const timestamp =
+    typeof rawTs === 'number' && Number.isFinite(rawTs)
+      ? rawTs
+      : typeof rawTs === 'string' && !Number.isNaN(Date.parse(rawTs))
+      ? Date.parse(rawTs)
+      : new Date(`${dateString}T12:00:00`).getTime() || Date.now();
+
+  return {
+    dateString,
+    count,
+    timestamp,
+    notes,
+    trackerId,
   };
 }
 
 export function parseBackupJson(rawText: string): ParsedBackupPreview {
-  const data = JSON.parse(rawText);
-  if (!data || typeof data !== 'object') {
+  const parsedRoot = JSON.parse(rawText);
+  if (!parsedRoot || typeof parsedRoot !== 'object') {
     throw new Error('Invalid JSON backup file.');
   }
 
+  // Unwrap nested container if present (e.g. { data: { trackers, entries, preferences } })
+  const root = parsedRoot as Record<string, unknown>;
+  const data =
+    root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root.backup && typeof root.backup === 'object' && !Array.isArray(root.backup)
+      ? (root.backup as Record<string, unknown>)
+      : root.payload && typeof root.payload === 'object' && !Array.isArray(root.payload)
+      ? (root.payload as Record<string, unknown>)
+      : root.backupData && typeof root.backupData === 'object' && !Array.isArray(root.backupData)
+      ? (root.backupData as Record<string, unknown>)
+      : root;
+
   let formatLabel = 'Etcha Backup v3';
-  const appId = String(data.app || '');
-  const version = Number(data.version || 1);
+  const appId = String(pickDefined(root.app, data.app, ''));
+  const version = Number(pickDefined(root.version, data.version, 1)) || 1;
+
+  const rawTrackersSource = parseMaybeJson(
+    pickDefined(
+      data.trackers,
+      root.trackers,
+      data.habits,
+      data.habitTrackers,
+      data.habit_trackers,
+      data.trackersWithEntries,
+      data.habitsWithEntries
+    )
+  );
+  const rawEntriesSource = parseMaybeJson(
+    pickDefined(
+      data.entries,
+      root.entries,
+      data.logs,
+      root.logs,
+      data.habitEntries,
+      data.habit_entries,
+      data.habitLogs,
+      data.habit_logs,
+      data.dailyEntries,
+      data.daily_entries,
+      data.dayEntries,
+      data.day_entries,
+      data.dailyLogs,
+      data.daily_logs,
+      data.records,
+      data.checkIns,
+      data.check_ins,
+      data.completions,
+      data.history
+    )
+  );
 
   if (appId === 'EtchaHabitBackup') {
     formatLabel = `EtchaHabitBackup (v${version})`;
   } else if (appId === 'HabitTrackerCloudBackup') {
     formatLabel = `HabitTrackerCloudBackup (v${version})`;
-  } else if (appId === 'HabitTrackerBackup' || Array.isArray(data.trackers) || Array.isArray(data.entries)) {
+  } else if (
+    appId === 'HabitTrackerBackup' ||
+    Array.isArray(rawTrackersSource) ||
+    rawEntriesSource !== undefined ||
+    data.preferences !== undefined
+  ) {
     formatLabel = `Legacy HabitTrackerBackup (v${version})`;
   } else {
     throw new Error('Unrecognized backup format. Expected EtchaHabitBackup JSON.');
   }
 
-  const rawTrackers: Partial<Tracker>[] = Array.isArray(data.trackers)
-    ? data.trackers
+  const rawTrackers: Record<string, unknown>[] = Array.isArray(rawTrackersSource)
+    ? (rawTrackersSource.filter((t) => t && typeof t === 'object') as Record<string, unknown>[])
     : [];
   const trackers = rawTrackers.map((t, i) => sanitizeTracker(t, i));
 
-  // If v1 legacy has entries without trackerId, bind to first tracker or default
   const fallbackTrackerId = trackers[0]?.id ?? 'imported_habit';
-  if (trackers.length === 0 && Array.isArray(data.entries) && data.entries.length > 0) {
-    trackers.push(sanitizeTracker({ id: fallbackTrackerId, title: 'Imported Habit', icon: '🌱' }, 0));
+  const entries: HabitEntry[] = [];
+
+  // 1. Extract entries from top-level array or object map
+  if (Array.isArray(rawEntriesSource)) {
+    for (const item of rawEntriesSource) {
+      if (!item || typeof item !== 'object') continue;
+      const parsed = extractEntryFromRaw(
+        item as Record<string, unknown>,
+        fallbackTrackerId
+      );
+      if (parsed) entries.push(parsed);
+    }
+  } else if (rawEntriesSource && typeof rawEntriesSource === 'object') {
+    // Support map formats: { "trackerId": [entries] } OR { "YYYY-MM-DD": count | entryObj }
+    for (const [key, val] of Object.entries(rawEntriesSource as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (!item || typeof item !== 'object') continue;
+          const parsed = extractEntryFromRaw(item as Record<string, unknown>, key);
+          if (parsed) entries.push(parsed);
+        }
+      } else if (typeof val === 'number') {
+        const ds = normalizeDateString(key);
+        if (ds) {
+          entries.push({
+            dateString: ds,
+            count: Math.max(0, val),
+            timestamp: new Date(`${ds}T12:00:00`).getTime(),
+            notes: null,
+            trackerId: fallbackTrackerId,
+          });
+        }
+      } else if (val && typeof val === 'object') {
+        const obj = val as Record<string, unknown>;
+        const parsed = extractEntryFromRaw(
+          { dateString: key, ...obj },
+          fallbackTrackerId
+        );
+        if (parsed) entries.push(parsed);
+      }
+    }
   }
 
-  const rawEntries: Partial<HabitEntry>[] = Array.isArray(data.entries) ? data.entries : [];
-  const entries: HabitEntry[] = rawEntries
-    .filter((e) => e && typeof e.dateString === 'string')
-    .map((e) => ({
-      dateString: String(e.dateString),
-      count: Math.max(0, Number(e.count ?? 1)),
-      timestamp: Number(e.timestamp || Date.now()),
-      notes: e.notes ?? null,
-      trackerId: String(e.trackerId || fallbackTrackerId),
-    }));
+  // 2. Also extract nested entries/logs embedded directly inside tracker objects
+  rawTrackers.forEach((rawT, idx) => {
+    const tid = trackers[idx]?.id ?? fallbackTrackerId;
+    const nested = parseMaybeJson(
+      pickDefined(
+        rawT.entries,
+        rawT.logs,
+        rawT.history,
+        rawT.habitEntries,
+        rawT.habit_entries
+      )
+    );
+    if (Array.isArray(nested)) {
+      for (const item of nested) {
+        if (!item || typeof item !== 'object') continue;
+        const parsed = extractEntryFromRaw(item as Record<string, unknown>, tid);
+        if (parsed) entries.push(parsed);
+      }
+    }
+  });
+
+  // Deduplicate entries by (trackerId, dateString)
+  const dedupedMap = new Map<string, HabitEntry>();
+  for (const e of entries) {
+    const key = `${e.trackerId}__${e.dateString}`;
+    const prev = dedupedMap.get(key);
+    if (!prev) {
+      dedupedMap.set(key, e);
+    } else {
+      dedupedMap.set(key, {
+        ...prev,
+        count: Math.max(prev.count, e.count),
+        notes: e.notes ?? prev.notes,
+        timestamp: Math.max(prev.timestamp, e.timestamp),
+      });
+    }
+  }
+  const cleanEntries = Array.from(dedupedMap.values());
+
+  if (trackers.length === 0 && cleanEntries.length > 0) {
+    const seenIds = Array.from(new Set(cleanEntries.map((e) => e.trackerId)));
+    seenIds.forEach((id, i) => {
+      trackers.push(sanitizeTracker({ id, title: i === 0 ? 'Imported Habit' : id, icon: '🌱' }, i));
+    });
+  }
 
   const preferences: Record<string, string> = {};
-  if (data.preferences && typeof data.preferences === 'object') {
-    for (const [k, v] of Object.entries(data.preferences)) {
+  const rawPrefs = pickDefined(data.preferences, root.preferences, data.settings);
+  if (rawPrefs && typeof rawPrefs === 'object') {
+    for (const [k, v] of Object.entries(rawPrefs as Record<string, unknown>)) {
       if (v !== undefined && v !== null) {
         preferences[k] = String(v);
       }
@@ -409,10 +724,14 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
   const payload: BackupPayload = {
     app: 'EtchaHabitBackup',
     version: version || 3,
-    exported_at: String(data.exported_at || new Date().toISOString()),
-    deviceName: String(data.deviceName || 'Imported Device'),
+    exported_at: String(
+      pickDefined(root.exported_at, data.exported_at, root.exportedAt, new Date().toISOString())
+    ),
+    deviceName: String(
+      pickDefined(root.deviceName, data.deviceName, root.device_name, 'Imported Device')
+    ),
     trackers,
-    entries,
+    entries: cleanEntries,
     preferences,
   };
 
@@ -422,7 +741,7 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
     exportedAt: payload.exported_at,
     deviceName: payload.deviceName || 'Unknown',
     trackerCount: trackers.length,
-    entryCount: entries.length,
+    entryCount: cleanEntries.length,
     preferenceCount: Object.keys(preferences).length,
     payload,
   };
@@ -441,7 +760,9 @@ export async function applyBackupImport(
       if (mode === 'replace') {
         await db.entries.clear();
         await db.trackers.clear();
-        await db.trackers.bulkPut(payload.trackers);
+        if (payload.trackers.length > 0) {
+          await db.trackers.bulkPut(payload.trackers);
+        }
         if (payload.entries.length > 0) {
           await db.entries.bulkAdd(payload.entries);
         }
@@ -460,8 +781,10 @@ export async function applyBackupImport(
           Object.entries(mergedPrefs).map(([key, value]) => ({ key, value }))
         );
       } else {
-        // Merge trackers and entries by (trackerId, dateString)
-        await db.trackers.bulkPut(payload.trackers);
+        // Merge trackers, entries, and theme/font preferences
+        if (payload.trackers.length > 0) {
+          await db.trackers.bulkPut(payload.trackers);
+        }
         const existing = await db.entries.toArray();
         const existingMap = new Map<string, HabitEntry>();
         for (const e of existing) {
@@ -485,6 +808,15 @@ export async function applyBackupImport(
         }
         if (toPut.length > 0) await db.entries.bulkPut(toPut);
         if (toAdd.length > 0) await db.entries.bulkAdd(toAdd);
+
+        const prefKeysToMerge = Object.entries(payload.preferences).filter(
+          ([k, v]) => v !== '' && k !== 'active_focus_session_json'
+        );
+        if (prefKeysToMerge.length > 0) {
+          await db.preferences.bulkPut(
+            prefKeysToMerge.map(([key, value]) => ({ key, value }))
+          );
+        }
       }
     }
   );

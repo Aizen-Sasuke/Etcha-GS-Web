@@ -99,7 +99,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
+    <div className="mx-auto max-w-6xl space-y-5">
       <div>
         <h1 className="text-2xl font-bold tracking-tight" style={{ color: theme.textPrimary }}>
           Settings & Preferences
@@ -140,8 +140,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </span>
       </button>
 
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
       {/* Group 1: Appearance */}
-      <section className="rounded-3xl p-5 glass-card space-y-4">
+      <section className="min-w-0 rounded-3xl p-5 glass-card space-y-4">
         <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
           Appearance
         </h2>
@@ -292,6 +293,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+      <div className="min-w-0 space-y-5">
       {/* Group 2: Schedule & Behavior */}
       <section className="rounded-3xl p-5 glass-card space-y-4">
         <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
@@ -459,6 +461,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
       </section>
+      </div>
+      </div>
     </div>
   );
 };

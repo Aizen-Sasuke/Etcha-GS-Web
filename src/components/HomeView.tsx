@@ -447,117 +447,128 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </header>
 
+      {/* Full-width Habit Switcher Ribbon */}
+      <section className="rounded-3xl p-4 glass-card space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl p-1 glass-subtle">
+            {TIME_FILTERS.map((tf) => {
+              const active = timeFilter === tf.id;
+              return (
+                <button
+                  key={tf.id}
+                  onClick={() => setTimeFilter(tf.id)}
+                  className="min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap"
+                  style={{
+                    backgroundColor: active ? theme.primary : 'transparent',
+                    color: active ? onPrimary : theme.textSecondary,
+                  }}
+                >
+                  {tf.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {archivedCount > 0 && (
+              <button
+                onClick={onOpenArchived}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium glass-subtle"
+                style={{ color: theme.textSecondary }}
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span className="tabular-nums">{archivedCount} Archived</span>
+              </button>
+            )}
+            <button
+              onClick={() => onOpenHabitEditor(null)}
+              className="hidden sm:inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-xl px-3 py-1 text-xs font-semibold whitespace-nowrap glass-subtle"
+              style={{ color: accentSafe }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Habit</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar md:flex-wrap md:overflow-visible md:pb-0">
+          {filteredTrackers.map((t, idx) => {
+            const selected = t.id === current.id;
+            const tAccent = t.accentColor || theme.primary;
+            return (
+              <div
+                key={t.id}
+                className="group relative flex shrink-0 items-center rounded-2xl transition-all"
+                style={{
+                  backgroundColor: selected
+                    ? tAccent
+                    : rgba(theme.border, theme.isDark ? 0.14 : 0.06),
+                  color: selected ? contrastOn(tAccent) : theme.textPrimary,
+                  border: `1px solid ${
+                    selected ? tAccent : rgba(theme.border, 0.16)
+                  }`,
+                }}
+              >
+                <button
+                  onClick={() => onSelectTracker(t.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onOpenHabitEditor(t);
+                  }}
+                  className="flex min-h-[40px] items-center gap-1.5 pl-3 pr-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                >
+                  <span>{t.icon}</span>
+                  <span className="max-w-[140px] truncate">{t.title}</span>
+                </button>
+
+                {selected && (
+                  <div className="flex items-center pr-1.5 gap-0.5">
+                    {idx > 0 && (
+                      <button
+                        onClick={() => onReorderTracker(t.id, -1)}
+                        title="Move left"
+                        className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {idx < filteredTrackers.length - 1 && (
+                      <button
+                        onClick={() => onReorderTracker(t.id, 1)}
+                        title="Move right"
+                        className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => onOpenHabitEditor(t)}
+                      title="Habit settings"
+                      className="flex h-6 w-6 items-center justify-center rounded-lg opacity-85 hover:opacity-100"
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          <button
+            onClick={() => onOpenHabitEditor(null)}
+            className="flex sm:hidden min-h-[40px] shrink-0 items-center gap-1 rounded-2xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
+            style={{ color: accentSafe }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New Habit</span>
+          </button>
+        </div>
+      </section>
+
       {/* Two-Pane Responsive Body */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-        {/* LEFT PANE: Switcher + Today's Routine Queue + Today Status */}
+        {/* LEFT PANE: Today Status + Today's Routine Queue */}
         <div className="min-w-0 space-y-5 lg:col-span-5">
-          {/* Habit Switcher Bar */}
-          <section className="rounded-3xl p-4 glass-card space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl p-1 glass-subtle">
-                {TIME_FILTERS.map((tf) => {
-                  const active = timeFilter === tf.id;
-                  return (
-                    <button
-                      key={tf.id}
-                      onClick={() => setTimeFilter(tf.id)}
-                      className="min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap"
-                      style={{
-                        backgroundColor: active ? theme.primary : 'transparent',
-                        color: active ? onPrimary : theme.textSecondary,
-                      }}
-                    >
-                      {tf.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {archivedCount > 0 && (
-                <button
-                  onClick={onOpenArchived}
-                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium glass-subtle"
-                  style={{ color: theme.textSecondary }}
-                >
-                  <Archive className="h-3.5 w-3.5" />
-                  <span className="tabular-nums">{archivedCount}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-              {filteredTrackers.map((t, idx) => {
-                const selected = t.id === current.id;
-                const tAccent = t.accentColor || theme.primary;
-                return (
-                  <div
-                    key={t.id}
-                    className="group relative flex shrink-0 items-center rounded-2xl transition-all"
-                    style={{
-                      backgroundColor: selected
-                        ? tAccent
-                        : rgba(theme.border, theme.isDark ? 0.14 : 0.06),
-                      color: selected ? contrastOn(tAccent) : theme.textPrimary,
-                      border: `1px solid ${
-                        selected ? tAccent : rgba(theme.border, 0.16)
-                      }`,
-                    }}
-                  >
-                    <button
-                      onClick={() => onSelectTracker(t.id)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        onOpenHabitEditor(t);
-                      }}
-                      className="flex min-h-[40px] items-center gap-1.5 pl-3 pr-2 py-1.5 text-xs font-semibold whitespace-nowrap"
-                    >
-                      <span>{t.icon}</span>
-                      <span className="max-w-[110px] truncate">{t.title}</span>
-                    </button>
-
-                    {selected && (
-                      <div className="flex items-center pr-1.5 gap-0.5">
-                        {idx > 0 && (
-                          <button
-                            onClick={() => onReorderTracker(t.id, -1)}
-                            title="Move left"
-                            className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
-                          >
-                            <ChevronLeft className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        {idx < filteredTrackers.length - 1 && (
-                          <button
-                            onClick={() => onReorderTracker(t.id, 1)}
-                            title="Move right"
-                            className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
-                          >
-                            <ChevronRight className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => onOpenHabitEditor(t)}
-                          title="Habit settings"
-                          className="flex h-6 w-6 items-center justify-center rounded-lg opacity-85 hover:opacity-100"
-                        >
-                          <MoreHorizontal className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              <button
-                onClick={() => onOpenHabitEditor(null)}
-                className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-2xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
-                style={{ color: accentSafe }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>New Habit</span>
-              </button>
-            </div>
-          </section>
 
           {/* Today Status Card */}
           <section className="rounded-3xl p-5 glass-elevated space-y-4">
@@ -830,109 +841,171 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </section>
         </div>
 
-        {/* RIGHT PANE: Interactive Monthly / Week Calendar */}
-        <section className="min-w-0 rounded-3xl p-5 glass-card space-y-4 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              {calendarMode === 'month' && (
+        {/* RIGHT PANE: Interactive Monthly / Week Calendar + Recent Reflections */}
+        <div className="min-w-0 space-y-5 lg:col-span-7">
+          <section className="rounded-3xl p-5 glass-card space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {calendarMode === 'month' && (
+                  <button
+                    onClick={() => shiftMonth(-1)}
+                    aria-label="Previous month"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                )}
+
                 <button
-                  onClick={() => shiftMonth(-1)}
-                  aria-label="Previous month"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                  onClick={() => calendarMode === 'month' && setShowMonthPicker(true)}
+                  className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-left glass-elevated"
                   style={{ color: theme.textPrimary }}
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <CalendarIcon className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                  <span className="text-sm font-bold">{calendarDays.title}</span>
                 </button>
-              )}
 
-              <button
-                onClick={() => calendarMode === 'month' && setShowMonthPicker(true)}
-                className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-left glass-elevated"
-                style={{ color: theme.textPrimary }}
-              >
-                <CalendarIcon className="h-4 w-4" style={{ color: habitAccentSafe }} />
-                <span className="text-sm font-bold">{calendarDays.title}</span>
-              </button>
-
-              {calendarMode === 'month' && (
-                <button
-                  onClick={() => shiftMonth(1)}
-                  aria-label="Next month"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
-                  style={{ color: theme.textPrimary }}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span
-                className="text-xs font-medium tabular-nums"
-                style={{ color: theme.textSecondary }}
-              >
-                {calendarDays.monthCount} logged
-              </span>
-              <button
-                onClick={() =>
-                  setCalendarMode((m) => (m === 'month' ? 'week' : 'month'))
-                }
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold glass-subtle"
-                style={{ color: theme.textPrimary }}
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5" />
-                <span>{calendarMode === 'month' ? 'Week' : 'Month'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Weekday Headers */}
-          <div className="grid grid-cols-7 gap-2 text-center">
-            {WEEKDAY_HEADERS.map((d) => (
-              <div
-                key={d}
-                className="py-1 text-xs font-semibold"
-                style={{ color: theme.textSecondary }}
-              >
-                {d}
+                {calendarMode === 'month' && (
+                  <button
+                    onClick={() => shiftMonth(1)}
+                    aria-label="Next month"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                )}
               </div>
-            ))}
-          </div>
 
-          {/* Calendar Grid */}
-          <div className="grid grid-cols-7 gap-2">
-            {Array.from({ length: calendarDays.leadingBlanks ?? 0 }).map((_, idx) => (
-              <div key={`blank_${idx}`} aria-hidden="true" />
-            ))}
-            {calendarDays.days.map((day) => (
-              <CalendarCell
-                key={day.dateString}
-                dayNum={day.dayNum}
-                dateString={day.dateString}
-                count={day.count}
-                targetCount={current.targetCount}
-                isToday={day.isToday}
-                isFuture={day.isFuture}
-                isScheduled={isScheduledOnDate(current, day.dateString)}
-                isFrozen={isFrozenOnDate(day.dateString, prefs)}
-                isVacation={isDateInVacation(day.dateString, prefs)}
-                isPaused={isTrackerPausedOnDate(current, day.dateString)}
-                isBadHabit={current.type === 'bad'}
-                moodEmoji={day.moodEmoji}
-                hasNotes={day.hasNotes}
-                habitAccent={habitAccent}
-                cellShape={cellShape}
-                checkmarkStyle={checkmarkStyle}
-                onClick={() => onOpenDayDetail(current, day.dateString)}
-                onQuickToggle={() => void handleToggleQuickCell(day.dateString)}
-              />
-            ))}
-          </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className="text-xs font-medium tabular-nums"
+                  style={{ color: theme.textSecondary }}
+                >
+                  {calendarDays.monthCount} logged
+                </span>
+                <button
+                  onClick={() =>
+                    setCalendarMode((m) => (m === 'month' ? 'week' : 'month'))
+                  }
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold glass-subtle"
+                  style={{ color: theme.textPrimary }}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>{calendarMode === 'month' ? 'Week' : 'Month'}</span>
+                </button>
+              </div>
+            </div>
 
-          <p className="text-xs" style={{ color: theme.textSecondary }}>
-            Tap any day to edit count, mood, or journal notes. Long-press or right-click a cell for quick check-in.
-          </p>
-        </section>
+            <div className="mx-auto w-full max-w-[560px] space-y-2">
+              {/* Weekday Headers */}
+              <div className="grid grid-cols-7 gap-2 text-center">
+                {WEEKDAY_HEADERS.map((d) => (
+                  <div
+                    key={d}
+                    className="py-1 text-xs font-semibold"
+                    style={{ color: theme.textSecondary }}
+                  >
+                    {d}
+                  </div>
+                ))}
+              </div>
+
+              {/* Calendar Grid */}
+              <div className="grid grid-cols-7 gap-2">
+                {Array.from({ length: calendarDays.leadingBlanks ?? 0 }).map((_, idx) => (
+                  <div key={`blank_${idx}`} aria-hidden="true" />
+                ))}
+                {calendarDays.days.map((day) => (
+                  <CalendarCell
+                    key={day.dateString}
+                    dayNum={day.dayNum}
+                    dateString={day.dateString}
+                    count={day.count}
+                    targetCount={current.targetCount}
+                    isToday={day.isToday}
+                    isFuture={day.isFuture}
+                    isScheduled={isScheduledOnDate(current, day.dateString)}
+                    isFrozen={isFrozenOnDate(day.dateString, prefs)}
+                    isVacation={isDateInVacation(day.dateString, prefs)}
+                    isPaused={isTrackerPausedOnDate(current, day.dateString)}
+                    isBadHabit={current.type === 'bad'}
+                    moodEmoji={day.moodEmoji}
+                    hasNotes={day.hasNotes}
+                    habitAccent={habitAccent}
+                    cellShape={cellShape}
+                    checkmarkStyle={checkmarkStyle}
+                    onClick={() => onOpenDayDetail(current, day.dateString)}
+                    onQuickToggle={() => void handleToggleQuickCell(day.dateString)}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <p className="text-center text-xs" style={{ color: theme.textSecondary }}>
+              Tap any day to edit count, mood, or journal notes. Long-press or right-click a cell for quick check-in.
+            </p>
+          </section>
+
+          {/* Desktop & Tablet Companion Card: Recent Reflections */}
+          <section className="hidden rounded-3xl p-5 glass-card space-y-3 lg:block">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BookOpen className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                  Recent Reflections · {current.title}
+                </h2>
+              </div>
+              <button
+                onClick={() => onOpenJournal(todayStr)}
+                className="rounded-xl px-3 py-1.5 text-xs font-semibold glass-subtle"
+                style={{ color: accentSafe }}
+              >
+                Write Today
+              </button>
+            </div>
+
+            {(() => {
+              const recentNotes = entries
+                .filter((e) => e.trackerId === current.id && e.notes && e.notes.trim())
+                .sort((a, b) => b.dateString.localeCompare(a.dateString))
+                .slice(0, 3);
+              if (recentNotes.length === 0) {
+                return (
+                  <p className="text-xs py-1" style={{ color: theme.textSecondary }}>
+                    No journal reflections logged yet for {current.title}. Click Write Today to add your first note.
+                  </p>
+                );
+              }
+              return (
+                <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-3">
+                  {recentNotes.map((note) => {
+                    const parsed = parseMoodFromNotes(note.notes);
+                    return (
+                      <button
+                        key={`${note.dateString}_${note.id ?? ''}`}
+                        onClick={() => onOpenDayDetail(current, note.dateString)}
+                        className="flex flex-col items-start rounded-2xl p-3 text-left transition-transform hover:scale-[1.01] glass-subtle"
+                      >
+                        <div className="flex w-full items-center justify-between text-[11px] font-semibold" style={{ color: theme.textSecondary }}>
+                          <span>{note.dateString}</span>
+                          {parsed.mood && <span>{parsed.mood}</span>}
+                        </div>
+                        <p
+                          className="mt-1.5 line-clamp-2 text-xs leading-relaxed"
+                          style={{ color: theme.textPrimary }}
+                        >
+                          {parsed.text.trim() || 'Mood logged'}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </section>
+        </div>
       </div>
 
       {/* Month/Year Picker Modal */}
