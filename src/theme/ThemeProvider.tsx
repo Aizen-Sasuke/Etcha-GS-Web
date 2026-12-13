@@ -1,11 +1,29 @@
 import React, { createContext, useContext, useEffect, useMemo } from 'react';
-import { FontKey, ThemeDefinition } from '../types/etcha';
+import { MotionConfig } from 'motion/react';
+import {
+  AnimationRefreshRate,
+  FontKey,
+  GlassRenderMode,
+  ThemeDefinition,
+} from '../types/etcha';
 import { accentOnSurface, contrastOn, mixColors, rgba } from './contrast';
 import { FONT_DEFINITIONS, resolveAmbientColors, resolveTheme } from './themes';
+
+export interface MotionSpringConfig {
+  type: 'spring';
+  stiffness: number;
+  damping: number;
+  mass: number;
+}
 
 interface ThemeContextValue {
   theme: ThemeDefinition;
   fontCss: string;
+  glassMode: 'optical' | 'blur';
+  refreshRate: AnimationRefreshRate;
+  frameIntervalMs: number;
+  springConfig: MotionSpringConfig;
+  isLockedPack: boolean;
   onPrimary: string;
   accentSafe: string;
   accentOnBg: string;
@@ -29,6 +47,8 @@ interface ThemeProviderProps {
   customPrimary: string;
   customBackground: string;
   fontKey: FontKey;
+  glassRenderMode?: GlassRenderMode;
+  refreshRate?: AnimationRefreshRate;
   children: React.ReactNode;
 }
 
@@ -37,6 +57,8 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   customPrimary,
   customBackground,
   fontKey,
+  glassRenderMode = 'auto',
+  refreshRate = '120',
   children,
 }) => {
   const theme = useMemo(
@@ -44,12 +66,44 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     [themeId, customPrimary, customBackground]
   );
 
+  const normalizedHz: AnimationRefreshRate =
+    refreshRate === '60' || refreshRate === '100' || refreshRate === '120'
+      ? refreshRate
+      : '120';
+
+  const frameIntervalMs = useMemo(() => {
+    if (normalizedHz === '60') return 1000 / 60;
+    if (normalizedHz === '100') return 1000 / 100;
+    return 1000 / 120;
+  }, [normalizedHz]);
+
+  const springConfig = useMemo<MotionSpringConfig>(() => {
+    if (normalizedHz === '60') {
+      return { type: 'spring', stiffness: 320, damping: 26, mass: 0.9 };
+    }
+    if (normalizedHz === '100') {
+      return { type: 'spring', stiffness: 400, damping: 28, mass: 0.8 };
+    }
+    return { type: 'spring', stiffness: 490, damping: 30, mass: 0.72 };
+  }, [normalizedHz]);
+
+  const isLockedPack = theme.category === 'aizens_touch';
+
   const fontCss = useMemo(() => {
+    if (isLockedPack && theme.packFontCss) {
+      return theme.packFontCss;
+    }
     return (
       FONT_DEFINITIONS.find((f) => f.id === fontKey)?.cssFamily ??
       FONT_DEFINITIONS[0].cssFamily
     );
-  }, [fontKey]);
+  }, [fontKey, isLockedPack, theme.packFontCss]);
+
+  const effectiveGlassMode: 'optical' | 'blur' = useMemo(() => {
+    if (glassRenderMode === 'optical') return 'optical';
+    if (glassRenderMode === 'blur') return 'blur';
+    return theme.category === 'aizens_touch' ? 'optical' : 'blur';
+  }, [glassRenderMode, theme.category]);
 
   const computed = useMemo(() => {
     const onPrimary = contrastOn(theme.primary);
@@ -57,42 +111,53 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     const accentOnBg = accentOnSurface(theme.primary, theme.background, theme.textPrimary, 4.5);
     const ambient = resolveAmbientColors(theme);
 
-    const cardAlpha = theme.isGlass
-      ? theme.alpha ?? 0.62
-      : theme.isDark
-      ? 0.84
+    const isOptical = effectiveGlassMode === 'optical';
+    const cardAlpha = isOptical
+      ? theme.category === 'aizens_touch'
+        ? theme.alpha ?? (theme.isDark ? 0.34 : 0.48)
+        : theme.isDark
+        ? 0.42
+        : 0.52
+      : theme.isGlass
+      ? Math.max(0.56, theme.alpha ?? 0.62)
       : 0.84;
-    const elevatedAlpha = theme.isGlass
+
+    const elevatedAlpha = isOptical
+      ? Math.min(0.68, cardAlpha + 0.12)
+      : theme.isGlass
       ? Math.min(0.84, (theme.alpha ?? 0.62) + 0.16)
-      : theme.isDark
-      ? 0.92
       : 0.92;
-    const dockAlpha = theme.isGlass ? 0.72 : 0.86;
-    const modalAlpha = theme.isGlass ? 0.86 : 0.94;
+
+    const dockAlpha = isOptical ? (theme.isDark ? 0.56 : 0.66) : theme.isGlass ? 0.72 : 0.86;
+    const modalAlpha = isOptical ? (theme.isDark ? 0.78 : 0.84) : theme.isGlass ? 0.86 : 0.94;
 
     const elevatedBase = theme.isDark
-      ? mixColors(theme.card, '#FFFFFF', 0.06)
+      ? mixColors(theme.card, '#FFFFFF', 0.07)
       : mixColors(theme.card, '#FFFFFF', 0.35);
 
     const glassCardBg = rgba(theme.card, cardAlpha);
     const glassElevatedBg = rgba(elevatedBase, elevatedAlpha);
     const glassSubtleBg = theme.isDark
-      ? rgba('#FFFFFF', 0.06)
-      : rgba(theme.border, 0.075);
+      ? rgba('#FFFFFF', isOptical ? 0.055 : 0.06)
+      : rgba(theme.border, isOptical ? 0.065 : 0.075);
     const glassDockBg = rgba(theme.isDark ? theme.card : theme.background, dockAlpha);
     const glassModalBg = rgba(theme.isDark ? theme.card : theme.background, modalAlpha);
 
     const specularTopEdge = theme.isDark
-      ? rgba('#FFFFFF', theme.isGlass ? 0.34 : 0.18)
-      : rgba('#FFFFFF', theme.isGlass ? 0.85 : 0.68);
+      ? rgba('#FFFFFF', isOptical ? 0.48 : theme.isGlass ? 0.34 : 0.18)
+      : rgba('#FFFFFF', isOptical ? 0.92 : theme.isGlass ? 0.85 : 0.68);
     const specularBottomEdge = theme.isDark
-      ? rgba(theme.border, 0.45)
+      ? rgba(theme.border, isOptical ? 0.5 : 0.45)
       : rgba(theme.border, 0.2);
 
-    const rimBorder = rgba(theme.border, theme.isGlass ? 0.38 : 0.24);
+    const rimBorder = rgba(theme.border, isOptical ? 0.42 : theme.isGlass ? 0.38 : 0.24);
     const glassSheen = theme.isDark
-      ? rgba('#FFFFFF', theme.isGlass ? 0.09 : 0.05)
-      : rgba('#FFFFFF', theme.isGlass ? 0.35 : 0.22);
+      ? rgba('#FFFFFF', isOptical ? 0.12 : theme.isGlass ? 0.09 : 0.05)
+      : rgba('#FFFFFF', isOptical ? 0.42 : theme.isGlass ? 0.35 : 0.22);
+
+    const displayFontCss = theme.displayFont
+      ? `${theme.displayFont}, ${fontCss}`
+      : fontCss;
 
     return {
       onPrimary,
@@ -108,8 +173,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       specularBottomEdge,
       rimBorder,
       glassSheen,
+      displayFontCss,
     };
-  }, [theme]);
+  }, [theme, effectiveGlassMode, fontCss]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -118,6 +184,26 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     } else {
       root.classList.remove('dark');
     }
+
+    const isChromium =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { chrome?: unknown }).chrome) &&
+      !/Firefox|FxiOS/i.test(navigator.userAgent);
+
+    root.dataset.glassMode = effectiveGlassMode;
+    root.dataset.glassMaterial = theme.materialVariant ?? 'none';
+    root.dataset.aizenStyle =
+      theme.category === 'aizens_touch' ? theme.id : 'standard';
+    root.dataset.refraction = isChromium ? 'true' : 'false';
+    root.dataset.refreshHz = normalizedHz;
+    root.style.setProperty('--storm-flash', '0');
+
+    const motionDuration =
+      normalizedHz === '120' ? '160ms' : normalizedHz === '100' ? '190ms' : '240ms';
+    const ambientPulseDuration =
+      normalizedHz === '120' ? '14s' : normalizedHz === '100' ? '18s' : '22s';
+    root.style.setProperty('--motion-duration', motionDuration);
+    root.style.setProperty('--ambient-drift-duration', ambientPulseDuration);
 
     root.style.setProperty('--bg', theme.background);
     root.style.setProperty('--card', theme.card);
@@ -145,16 +231,22 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     root.style.setProperty('--rim-border', computed.rimBorder);
     root.style.setProperty('--glass-sheen', computed.glassSheen);
     root.style.setProperty('--font-family', fontCss);
+    root.style.setProperty('--display-font', computed.displayFontCss);
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', theme.background);
     }
-  }, [theme, fontCss, computed]);
+  }, [theme, fontCss, effectiveGlassMode, normalizedHz, computed]);
 
   const value: ThemeContextValue = {
     theme,
     fontCss,
+    glassMode: effectiveGlassMode,
+    refreshRate: normalizedHz,
+    frameIntervalMs,
+    springConfig,
+    isLockedPack,
     onPrimary: computed.onPrimary,
     accentSafe: computed.accentSafe,
     accentOnBg: computed.accentOnBg,
@@ -165,5 +257,11 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     surfaceTint: (hex: string, a = 0.14) => rgba(hex, a),
   };
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={value}>
+      <MotionConfig reducedMotion="user" transition={springConfig}>
+        {children}
+      </MotionConfig>
+    </ThemeContext.Provider>
+  );
 };

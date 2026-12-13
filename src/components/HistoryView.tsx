@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Edit3, FileText, Plus, Search, Trash2 } from 'lucide-react';
 import { HabitEntry, MOOD_OPTIONS, PreferencesMap, Tracker } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
@@ -114,14 +115,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </p>
         </div>
 
-        <button
+        <motion.button
+          whileHover={{ scale: 1.03, y: -1 }}
+          whileTap={{ scale: 0.94 }}
           onClick={onOpenAddPastLog}
           className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold shadow-sm"
           style={{ backgroundColor: theme.primary, color: onPrimary }}
         >
           <Plus className="h-4 w-4" />
           <span>Add Past Log</span>
-        </button>
+        </motion.button>
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
@@ -172,13 +175,19 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <button
                   key={r.id}
                   onClick={() => setRange(r.id)}
-                  className="min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
+                  className="relative min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
                   style={{
-                    backgroundColor: active ? theme.primary : 'transparent',
                     color: active ? onPrimary : theme.textSecondary,
                   }}
                 >
-                  {r.label}
+                  {active && (
+                    <motion.span
+                      layoutId="history_range_pill"
+                      className="absolute inset-0 rounded-lg"
+                      style={{ backgroundColor: theme.primary }}
+                    />
+                  )}
+                  <span className="relative z-10">{r.label}</span>
                 </button>
               );
             })}
@@ -186,7 +195,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
           {/* Notes Only + Mood Chips */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
+            <motion.button
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => setNotesOnly((v) => !v)}
               className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
               style={{
@@ -201,13 +212,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             >
               <FileText className="h-3.5 w-3.5" />
               <span>Notes Only</span>
-            </button>
+            </motion.button>
 
             {MOOD_OPTIONS.map((m) => {
               const active = moodFilter === m.emoji;
               return (
-                <button
+                <motion.button
                   key={m.emoji}
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.88 }}
                   onClick={() =>
                     setMoodFilter((prev) => (prev === m.emoji ? null : m.emoji))
                   }
@@ -223,7 +236,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   }}
                 >
                   {m.emoji}
-                </button>
+                </motion.button>
               );
             })}
           </div>
@@ -267,72 +280,83 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredEntries.map((entry) => {
-                const tracker = trackerMap.get(entry.trackerId);
-                const { mood, text } = parseMoodFromNotes(entry.notes);
-                const tAccent = tracker?.accentColor || theme.primary;
-                return (
-                  <div
-                    key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
-                    className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
-                        style={{ backgroundColor: rgba(tAccent, 0.14) }}
-                      >
-                        {tracker?.icon ?? '✨'}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                            {tracker?.title ?? entry.trackerId}
-                          </span>
-                          <span className="text-xs" style={{ color: theme.textSecondary }}>
-                            {formatDisplayDate(entry.dateString)}
-                          </span>
-                          {mood && <span className="text-sm">{mood}</span>}
-                        </div>
-                        <p
-                          className="mt-0.5 text-xs font-semibold tabular-nums"
-                          style={{ color: accentSafe }}
+              <AnimatePresence initial={false}>
+                {filteredEntries.map((entry, idx) => {
+                  const tracker = trackerMap.get(entry.trackerId);
+                  const { mood, text } = parseMoodFromNotes(entry.notes);
+                  const tAccent = tracker?.accentColor || theme.primary;
+                  return (
+                    <motion.div
+                      layout
+                      key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ delay: Math.min(idx * 0.02, 0.18) }}
+                      className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <div
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
+                          style={{ backgroundColor: rgba(tAccent, 0.14) }}
                         >
-                          Count: {entry.count}
-                          {tracker ? ` / ${tracker.targetCount}` : ''}
-                        </p>
-                        {text.trim() && (
+                          {tracker?.icon ?? '✨'}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                              {tracker?.title ?? entry.trackerId}
+                            </span>
+                            <span className="text-xs" style={{ color: theme.textSecondary }}>
+                              {formatDisplayDate(entry.dateString)}
+                            </span>
+                            {mood && <span className="text-sm">{mood}</span>}
+                          </div>
                           <p
-                            className="mt-1.5 text-sm leading-relaxed"
+                            className="mt-0.5 text-xs font-semibold tabular-nums"
+                            style={{ color: accentSafe }}
+                          >
+                            Count: {entry.count}
+                            {tracker ? ` / ${tracker.targetCount}` : ''}
+                          </p>
+                          {text.trim() && (
+                            <p
+                              className="mt-1.5 text-sm leading-relaxed"
+                              style={{ color: theme.textPrimary }}
+                            >
+                              {text}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {tracker && (
+                          <motion.button
+                            whileHover={{ scale: 1.08 }}
+                            whileTap={{ scale: 0.88 }}
+                            onClick={() => onEditEntry(tracker, entry.dateString)}
+                            aria-label="Edit log"
+                            className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
                             style={{ color: theme.textPrimary }}
                           >
-                            {text}
-                          </p>
+                            <Edit3 className="h-4 w-4" />
+                          </motion.button>
                         )}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      {tracker && (
-                        <button
-                          onClick={() => onEditEntry(tracker, entry.dateString)}
-                          aria-label="Edit log"
-                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
-                          style={{ color: theme.textPrimary }}
+                        <motion.button
+                          whileHover={{ scale: 1.08 }}
+                          whileTap={{ scale: 0.88 }}
+                          onClick={() => onDeleteEntry(entry)}
+                          aria-label="Delete log"
+                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
                         >
-                          <Edit3 className="h-4 w-4" />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => onDeleteEntry(entry)}
-                        aria-label="Delete log"
-                        className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+                          <Trash2 className="h-4 w-4" />
+                        </motion.button>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
             </div>
           )}
         </div>

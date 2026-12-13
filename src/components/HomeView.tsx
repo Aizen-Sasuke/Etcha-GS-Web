@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
   BookOpen,
@@ -307,63 +308,85 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Dismissible Demo Banner */}
-      {showDemoBanner && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 glass-elevated">
-          <div className="flex min-w-0 items-center gap-2.5 text-sm">
-            <span className="text-lg">🌱</span>
-            <p className="truncate font-medium" style={{ color: theme.textPrimary }}>
-              Exploring Etcha with 45 days of sample Morning Walk data.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onClearDemo}
-              className="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
-              style={{
-                backgroundColor: rgba(theme.primary, 0.14),
-                color: accentSafe,
-              }}
-            >
-              Clear Demo
-            </button>
-            <button
-              onClick={onDismissDemoBanner}
-              className="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-medium glass-subtle"
-              style={{ color: theme.textSecondary }}
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {showDemoBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.96 }}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 glass-elevated"
+          >
+            <div className="flex min-w-0 items-center gap-2.5 text-sm">
+              <span className="text-lg">🌱</span>
+              <p className="truncate font-medium" style={{ color: theme.textPrimary }}>
+                Exploring Etcha with 45 days of sample Morning Walk data.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                onClick={onClearDemo}
+                className="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
+                style={{
+                  backgroundColor: rgba(theme.primary, 0.14),
+                  color: accentSafe,
+                }}
+              >
+                Clear Demo
+              </motion.button>
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                onClick={onDismissDemoBanner}
+                className="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-medium glass-subtle"
+                style={{ color: theme.textSecondary }}
+              >
+                Dismiss
+              </motion.button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Undo Snackbar */}
-      {undoBanner && (
-        <div className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 glass-elevated">
-          <span className="text-sm font-medium" style={{ color: theme.textPrimary }}>
-            Logged {undoBanner.trackerTitle} for today
-          </span>
-          <button
-            onClick={onUndoLastCheckIn}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
-            style={{ backgroundColor: theme.primary, color: onPrimary }}
+      <AnimatePresence>
+        {undoBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -10, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 glass-elevated"
           >
-            <Undo2 className="h-3.5 w-3.5" />
-            Undo
-          </button>
-        </div>
-      )}
+            <span className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+              Logged {undoBanner.trackerTitle} for today
+            </span>
+            <motion.button
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.92 }}
+              onClick={onUndoLastCheckIn}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+              style={{ backgroundColor: theme.primary, color: onPrimary }}
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              Undo
+            </motion.button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Header Row */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <button
+          <motion.button
+            whileHover={{ scale: 1.06, rotate: -3 }}
+            whileTap={{ scale: 0.9 }}
             onClick={() => onOpenHabitEditor(current)}
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl transition-transform active:scale-95 glass-elevated"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl glass-elevated"
             title="Edit habit settings"
           >
             {current.icon}
-          </button>
+          </motion.button>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1
@@ -372,7 +395,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               >
                 {current.title}
               </h1>
-              <button
+              <motion.button
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.88 }}
                 onClick={
                   isSupporter ? onToggleSupporterBadge : onOpenSupporterVault
                 }
@@ -381,10 +406,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     ? 'Toggle supporter emblem'
                     : 'Open Supporter & Freeze Vault'
                 }
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm transition-transform active:scale-90 glass-subtle"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm glass-subtle"
               >
                 {isSupporter && supporterBadgeEnabled ? '💎' : '✨'}
-              </button>
+              </motion.button>
             </div>
             <div
               className="flex items-center gap-2 text-xs"
@@ -412,7 +437,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-          <button
+          <motion.button
+            whileHover={{ scale: 1.04, y: -1 }}
+            whileTap={{ scale: 0.93 }}
             onClick={onOpenSupporterVault}
             className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold tabular-nums whitespace-nowrap glass-elevated"
             style={{ color: theme.textPrimary }}
@@ -423,27 +450,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span className="opacity-60">·</span>
             <Snowflake className="h-3.5 w-3.5 text-sky-500" />
             <span>{vaultFreezes}</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.04, y: -1 }}
+            whileTap={{ scale: 0.93 }}
             onClick={onOpenFocusTimer}
             className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap glass-elevated"
             style={{ color: theme.textPrimary }}
           >
             <Timer className="h-4 w-4" style={{ color: accentSafe }} />
             <span className="hidden sm:inline">Focus</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.04, y: -1 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => onQuickCheckIn(current, null)}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold whitespace-nowrap shadow-sm transition-transform active:scale-95"
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold whitespace-nowrap shadow-sm"
             style={{
               backgroundColor: habitAccent,
               color: contrastOn(habitAccent),
             }}
           >
             <span>+1 Check-In</span>
-          </button>
+          </motion.button>
         </div>
       </header>
 
@@ -457,13 +488,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   key={tf.id}
                   onClick={() => setTimeFilter(tf.id)}
-                  className="min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap"
+                  className="relative min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
                   style={{
-                    backgroundColor: active ? theme.primary : 'transparent',
                     color: active ? onPrimary : theme.textSecondary,
                   }}
                 >
-                  {tf.label}
+                  {active && (
+                    <motion.span
+                      layoutId="home_time_filter"
+                      className="absolute inset-0 rounded-lg"
+                      style={{ backgroundColor: theme.primary }}
+                    />
+                  )}
+                  <span className="relative z-10">{tf.label}</span>
                 </button>
               );
             })}
@@ -471,23 +508,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div className="flex items-center gap-2">
             {archivedCount > 0 && (
-              <button
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.95 }}
                 onClick={onOpenArchived}
                 className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium glass-subtle"
                 style={{ color: theme.textSecondary }}
               >
                 <Archive className="h-3.5 w-3.5" />
                 <span className="tabular-nums">{archivedCount} Archived</span>
-              </button>
+              </motion.button>
             )}
-            <button
+            <motion.button
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.94 }}
               onClick={() => onOpenHabitEditor(null)}
               className="hidden sm:inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-xl px-3 py-1 text-xs font-semibold whitespace-nowrap glass-subtle"
               style={{ color: accentSafe }}
             >
               <Plus className="h-3.5 w-3.5" />
               <span>New Habit</span>
-            </button>
+            </motion.button>
           </div>
         </div>
 
@@ -496,9 +537,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
             const selected = t.id === current.id;
             const tAccent = t.accentColor || theme.primary;
             return (
-              <div
+              <motion.div
+                layout
                 key={t.id}
-                className="group relative flex shrink-0 items-center rounded-2xl transition-all"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.96 }}
+                className="group relative flex shrink-0 items-center rounded-2xl"
                 style={{
                   backgroundColor: selected
                     ? tAccent
@@ -550,18 +594,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </button>
                   </div>
                 )}
-              </div>
+              </motion.div>
             );
           })}
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => onOpenHabitEditor(null)}
             className="flex sm:hidden min-h-[40px] shrink-0 items-center gap-1 rounded-2xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
             style={{ color: accentSafe }}
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New Habit</span>
-          </button>
+          </motion.button>
         </div>
       </section>
 
@@ -584,14 +630,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     : 'Active streak'}
                 </p>
                 <div className="mt-1 flex items-baseline gap-2.5">
-                  <span
+                  <motion.span
+                    key={`${current.id}_${current.type === 'misc' ? currentMetrics.totalCount : currentMetrics.currentStreak}`}
+                    initial={{ scale: 0.72, opacity: 0.4 }}
+                    animate={{ scale: 1, opacity: 1 }}
                     className="text-4xl font-bold tracking-tight tabular-nums"
                     style={{ color: theme.textPrimary }}
                   >
                     {current.type === 'misc'
                       ? currentMetrics.totalCount
                       : currentMetrics.currentStreak}
-                  </span>
+                  </motion.span>
                   <span className="text-sm font-medium" style={{ color: theme.textSecondary }}>
                     {current.type === 'misc'
                       ? 'entries'
@@ -622,10 +671,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {currentMetrics.strengthScore}% · {currentMetrics.strengthLabel}
                 </p>
                 <div className="mt-1.5 ml-auto h-2 w-28 overflow-hidden rounded-full glass-subtle">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${currentMetrics.strengthScore}%` }}
+                    className="h-full rounded-full"
                     style={{
-                      width: `${currentMetrics.strengthScore}%`,
                       backgroundColor: habitAccent,
                     }}
                   />
@@ -662,10 +712,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {MOOD_OPTIONS.map((m) => {
                   const selected = currentTodayMood === m.emoji;
                   return (
-                    <button
+                    <motion.button
                       key={m.emoji}
+                      whileHover={{ scale: 1.05, y: -1 }}
+                      whileTap={{ scale: 0.9 }}
                       onClick={() => onSelectMoodToday(m.emoji)}
-                      className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-all"
+                      className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium"
                       style={{
                         backgroundColor: selected
                           ? rgba(habitAccent, 0.18)
@@ -678,7 +730,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       <span>{m.emoji}</span>
                       <span>{m.label}</span>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -686,9 +738,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             {/* Primary Actions Row */}
             <div className="grid grid-cols-2 gap-2.5">
-              <button
+              <motion.button
+                whileHover={{ scale: 1.02, y: -1 }}
+                whileTap={{ scale: 0.96 }}
                 onClick={() => onQuickCheckIn(current, null)}
-                className="col-span-2 flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm transition-transform active:scale-[0.98]"
+                className="col-span-2 flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm"
                 style={{
                   backgroundColor: habitAccent,
                   color: contrastOn(habitAccent),
@@ -703,25 +757,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     ? `Check In (${currentMetrics.todayCount}/${current.targetCount})`
                     : 'Check In Today'}
                 </span>
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
+                whileHover={{ scale: 1.02, y: -1 }}
+                whileTap={{ scale: 0.96 }}
                 onClick={() => onOpenJournal(todayStr)}
                 className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-xs sm:text-sm font-medium whitespace-nowrap glass-subtle"
                 style={{ color: theme.textPrimary }}
               >
                 <BookOpen className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
                 <span>Daily Journal</span>
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
+                whileHover={{ scale: 1.02, y: -1 }}
+                whileTap={{ scale: 0.96 }}
                 onClick={onOpenFocusTimer}
                 className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-xs sm:text-sm font-medium whitespace-nowrap glass-subtle"
                 style={{ color: theme.textPrimary }}
               >
                 <Timer className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
                 <span>Start Focus</span>
-              </button>
+              </motion.button>
             </div>
           </section>
 
@@ -749,7 +807,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             <div className="divide-y" style={{ borderColor: rgba(theme.border, 0.12) }}>
-              {routineQueue.list.map(({ tracker, metrics, scheduled, paused, vacation }) => {
+              {routineQueue.list.map(({ tracker, metrics, scheduled, paused, vacation }, idx) => {
                 const tAccent = tracker.accentColor || theme.primary;
                 const isDone =
                   tracker.type === 'bad'
@@ -757,8 +815,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     : metrics.isCompletedToday;
 
                 return (
-                  <div
+                  <motion.div
                     key={tracker.id}
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: Math.min(idx * 0.03, 0.24) }}
                     className="flex min-h-[56px] items-center justify-between gap-3 py-2.5"
                     style={{ borderColor: rgba(theme.border, 0.1) }}
                   >
@@ -810,9 +871,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </div>
                     </button>
 
-                    <button
+                    <motion.button
+                      whileHover={{ scale: 1.07 }}
+                      whileTap={{ scale: 0.88 }}
                       onClick={() => onQuickCheckIn(tracker, null)}
-                      className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums transition-transform active:scale-95"
+                      className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums"
                       style={{
                         backgroundColor:
                           tracker.type !== 'bad' && isDone
@@ -833,8 +896,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         : isDone
                         ? '✓'
                         : '+1'}
-                    </button>
-                  </div>
+                    </motion.button>
+                  </motion.div>
                 );
               })}
             </div>
@@ -913,34 +976,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               {/* Calendar Grid */}
-              <div className="grid grid-cols-7 gap-2">
-                {Array.from({ length: calendarDays.leadingBlanks ?? 0 }).map((_, idx) => (
-                  <div key={`blank_${idx}`} aria-hidden="true" />
-                ))}
-                {calendarDays.days.map((day) => (
-                  <CalendarCell
-                    key={day.dateString}
-                    dayNum={day.dayNum}
-                    dateString={day.dateString}
-                    count={day.count}
-                    targetCount={current.targetCount}
-                    isToday={day.isToday}
-                    isFuture={day.isFuture}
-                    isScheduled={isScheduledOnDate(current, day.dateString)}
-                    isFrozen={isFrozenOnDate(day.dateString, prefs)}
-                    isVacation={isDateInVacation(day.dateString, prefs)}
-                    isPaused={isTrackerPausedOnDate(current, day.dateString)}
-                    isBadHabit={current.type === 'bad'}
-                    moodEmoji={day.moodEmoji}
-                    hasNotes={day.hasNotes}
-                    habitAccent={habitAccent}
-                    cellShape={cellShape}
-                    checkmarkStyle={checkmarkStyle}
-                    onClick={() => onOpenDayDetail(current, day.dateString)}
-                    onQuickToggle={() => void handleToggleQuickCell(day.dateString)}
-                  />
-                ))}
-              </div>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`${calendarDays.title}_${calendarMode}`}
+                  initial={{ opacity: 0, scale: 0.98, y: 6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.98, y: -6 }}
+                  className="grid grid-cols-7 gap-2"
+                >
+                  {Array.from({ length: calendarDays.leadingBlanks ?? 0 }).map((_, idx) => (
+                    <div key={`blank_${idx}`} aria-hidden="true" />
+                  ))}
+                  {calendarDays.days.map((day) => (
+                    <CalendarCell
+                      key={day.dateString}
+                      dayNum={day.dayNum}
+                      dateString={day.dateString}
+                      count={day.count}
+                      targetCount={current.targetCount}
+                      isToday={day.isToday}
+                      isFuture={day.isFuture}
+                      isScheduled={isScheduledOnDate(current, day.dateString)}
+                      isFrozen={isFrozenOnDate(day.dateString, prefs)}
+                      isVacation={isDateInVacation(day.dateString, prefs)}
+                      isPaused={isTrackerPausedOnDate(current, day.dateString)}
+                      isBadHabit={current.type === 'bad'}
+                      moodEmoji={day.moodEmoji}
+                      hasNotes={day.hasNotes}
+                      habitAccent={habitAccent}
+                      cellShape={cellShape}
+                      checkmarkStyle={checkmarkStyle}
+                      onClick={() => onOpenDayDetail(current, day.dateString)}
+                      onQuickToggle={() => void handleToggleQuickCell(day.dateString)}
+                    />
+                  ))}
+                </motion.div>
+              </AnimatePresence>
             </div>
 
             <p className="text-center text-xs" style={{ color: theme.textSecondary }}>
@@ -983,10 +1054,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {recentNotes.map((note) => {
                     const parsed = parseMoodFromNotes(note.notes);
                     return (
-                      <button
+                      <motion.button
                         key={`${note.dateString}_${note.id ?? ''}`}
+                        whileHover={{ scale: 1.02, y: -2 }}
+                        whileTap={{ scale: 0.97 }}
                         onClick={() => onOpenDayDetail(current, note.dateString)}
-                        className="flex flex-col items-start rounded-2xl p-3 text-left transition-transform hover:scale-[1.01] glass-subtle"
+                        className="flex flex-col items-start rounded-2xl p-3 text-left glass-subtle"
                       >
                         <div className="flex w-full items-center justify-between text-[11px] font-semibold" style={{ color: theme.textSecondary }}>
                           <span>{note.dateString}</span>
@@ -998,7 +1071,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         >
                           {parsed.text.trim() || 'Mood logged'}
                         </p>
-                      </button>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -1009,74 +1082,84 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* Month/Year Picker Modal */}
-      {showMonthPicker && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          onClick={() => setShowMonthPicker(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-3xl p-5 glass-modal space-y-4"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {showMonthPicker && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+            onClick={() => setShowMonthPicker(false)}
           >
-            <div className="flex items-center justify-between">
-              <button
-                onClick={() => setViewYear((y) => y - 1)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="text-lg font-bold tabular-nums" style={{ color: theme.textPrimary }}>
-                {viewYear}
-              </span>
-              <button
-                onClick={() => setViewYear((y) => y + 1)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {Array.from({ length: 12 }, (_, mIdx) => {
-                const label = new Date(viewYear, mIdx, 1).toLocaleDateString(
-                  undefined,
-                  { month: 'short' }
-                );
-                const selected = mIdx === viewMonth;
-                return (
-                  <button
-                    key={mIdx}
-                    onClick={() => {
-                      setViewMonth(mIdx);
-                      setShowMonthPicker(false);
-                    }}
-                    className="min-h-[42px] rounded-xl text-sm font-semibold"
-                    style={{
-                      backgroundColor: selected ? theme.primary : 'transparent',
-                      color: selected ? onPrimary : theme.textPrimary,
-                      border: `1px solid ${rgba(theme.border, 0.18)}`,
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              onClick={() => {
-                setViewYear(todayDateObj.getFullYear());
-                setViewMonth(todayDateObj.getMonth());
-                setShowMonthPicker(false);
-              }}
-              className="w-full rounded-2xl py-2.5 text-xs font-semibold glass-subtle"
-              style={{ color: accentSafe }}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.93, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              className="w-full max-w-sm rounded-3xl p-5 glass-modal space-y-4"
+              onClick={(e) => e.stopPropagation()}
             >
-              Jump to Current Month
-            </button>
-          </div>
-        </div>
-      )}
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={() => setViewYear((y) => y - 1)}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="text-lg font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                  {viewYear}
+                </span>
+                <button
+                  onClick={() => setViewYear((y) => y + 1)}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {Array.from({ length: 12 }, (_, mIdx) => {
+                  const label = new Date(viewYear, mIdx, 1).toLocaleDateString(
+                    undefined,
+                    { month: 'short' }
+                  );
+                  const selected = mIdx === viewMonth;
+                  return (
+                    <motion.button
+                      key={mIdx}
+                      whileHover={{ scale: 1.03 }}
+                      whileTap={{ scale: 0.94 }}
+                      onClick={() => {
+                        setViewMonth(mIdx);
+                        setShowMonthPicker(false);
+                      }}
+                      className="min-h-[42px] rounded-xl text-sm font-semibold"
+                      style={{
+                        backgroundColor: selected ? theme.primary : 'transparent',
+                        color: selected ? onPrimary : theme.textPrimary,
+                        border: `1px solid ${rgba(theme.border, 0.18)}`,
+                      }}
+                    >
+                      {label}
+                    </motion.button>
+                  );
+                })}
+              </div>
+
+              <button
+                onClick={() => {
+                  setViewYear(todayDateObj.getFullYear());
+                  setViewMonth(todayDateObj.getMonth());
+                  setShowMonthPicker(false);
+                }}
+                className="w-full rounded-2xl py-2.5 text-xs font-semibold glass-subtle"
+                style={{ color: accentSafe }}
+              >
+                Jump to Current Month
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

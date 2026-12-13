@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
+  AnimationRefreshRate,
   FocusSessionState,
   FontKey,
+  GlassRenderMode,
   HabitEntry,
   LocalSnapshot,
   MainTab,
@@ -24,6 +27,7 @@ import {
 } from './db/database';
 import { ThemeProvider } from './theme/ThemeProvider';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
+import { OpticalGlassFilters } from './components/OpticalGlassFilters';
 import { CelebrationCanvas } from './components/CelebrationCanvas';
 import { NavShell } from './components/NavShell';
 import { HomeView } from './components/HomeView';
@@ -604,7 +608,10 @@ export default function App() {
       customPrimary={prefs.custom_primary_color}
       customBackground={prefs.custom_background_color}
       fontKey={(prefs.selected_font || 'space_grotesk') as FontKey}
+      glassRenderMode={(prefs.glass_render_mode || 'auto') as GlassRenderMode}
+      refreshRate={(prefs.animation_refresh_rate || '120') as AnimationRefreshRate}
     >
+      <OpticalGlassFilters />
       <AmbientBackdrop
         ambientMotionEnabled={prefs.ambient_motion_enabled === 'true'}
       />
@@ -732,37 +739,42 @@ export default function App() {
       </NavShell>
 
       {/* Modals & Sheets */}
-      {showThemeStudio && (
-        <ThemeStudioModal
-          prefs={prefs}
-          onSelectTheme={(id) => void updatePref('selected_theme', id)}
-          onToggleFavorite={(id) => {
-            const set = new Set(
-              (prefs.favorite_themes || '')
-                .split(',')
-                .map((s) => s.trim())
-                .filter(Boolean)
-            );
-            if (set.has(id)) set.delete(id);
-            else set.add(id);
-            void updatePref('favorite_themes', Array.from(set).join(','));
-          }}
-          onUpdateCustomColors={(primary, bg) => {
-            const updates = {
-              custom_primary_color: primary,
-              custom_background_color: bg,
-              selected_theme: 'custom',
-            };
-            setPrefs((p) => ({ ...p, ...updates }));
-            void setPreferencesBulk(updates);
-          }}
-          onOpenSupporterVault={() => {
-            setShowThemeStudio(false);
-            setShowSupporterVault(true);
-          }}
-          onClose={() => setShowThemeStudio(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showThemeStudio && (
+          <ThemeStudioModal
+            prefs={prefs}
+            onSelectTheme={(id) => void updatePref('selected_theme', id)}
+            onUpdateGlassMode={(mode) => void updatePref('glass_render_mode', mode)}
+            onUpdateRefreshRate={(hz) => void updatePref('animation_refresh_rate', hz)}
+            onUpdateTabOrder={(csv) => void updatePref('theme_tab_order', csv)}
+            onToggleFavorite={(id) => {
+              const set = new Set(
+                (prefs.favorite_themes || '')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              );
+              if (set.has(id)) set.delete(id);
+              else set.add(id);
+              void updatePref('favorite_themes', Array.from(set).join(','));
+            }}
+            onUpdateCustomColors={(primary, bg) => {
+              const updates = {
+                custom_primary_color: primary,
+                custom_background_color: bg,
+                selected_theme: 'custom',
+              };
+              setPrefs((p) => ({ ...p, ...updates }));
+              void setPreferencesBulk(updates);
+            }}
+            onOpenSupporterVault={() => {
+              setShowThemeStudio(false);
+              setShowSupporterVault(true);
+            }}
+            onClose={() => setShowThemeStudio(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {showTypographyStudio && (
         <TypographyStudioModal

@@ -12,6 +12,9 @@ export type FontKey =
   | 'serif'
   | 'default';
 
+export type GlassRenderMode = 'auto' | 'optical' | 'blur';
+export type AnimationRefreshRate = '60' | '100' | '120';
+
 export type CellShape =
   | 'rounded_square'
   | 'square'
@@ -30,6 +33,7 @@ export type CheckmarkStyle =
   | 'bar';
 
 export type ThemeCategory =
+  | 'aizens_touch'
   | 'light'
   | 'dark'
   | 'glass'
@@ -37,12 +41,43 @@ export type ThemeCategory =
   | 'retro'
   | 'vip';
 
+export type GlassMaterialVariant =
+  | 'none'
+  | 'frost_ice'
+  | 'summer_melt'
+  | 'storm_rain'
+  | 'apocalyptic_moss'
+  | 'liquid_mercury'
+  | 'bioluminescent'
+  | 'sakura_twilight'
+  | 'obsidian_magma'
+  | 'holo_prism';
+
 export type ThemeEffect =
   | 'none'
   | 'aurora_plasma'
   | 'frozen_liquid'
   | 'volcano_magma'
-  | 'cosmic_prism';
+  | 'cosmic_prism'
+  | 'rain_lightning'
+  | 'heat_melt'
+  | 'apocalyptic_ash'
+  | 'liquid_mercury'
+  | 'bioluminescent'
+  | 'sakura_petals'
+  | 'obsidian_embers'
+  | 'holo_beams';
+
+export type AizenPackCellShape =
+  | 'crystal_hex'
+  | 'melting_blob'
+  | 'raindrop'
+  | 'moss_stone'
+  | 'mercury_orb'
+  | 'sonar_node'
+  | 'sakura_petal'
+  | 'ember_shard'
+  | 'prism_gem';
 
 export interface ThemeDefinition {
   id: string;
@@ -54,6 +89,11 @@ export interface ThemeDefinition {
   isSupporterOnly?: boolean;
   badge?: string;
   effect?: ThemeEffect;
+  materialVariant?: GlassMaterialVariant;
+  displayFont?: string;
+  packFontCss?: string;
+  packCellShape?: AizenPackCellShape;
+  packSummary?: string;
   background: string;
   card: string;
   primary: string;
@@ -119,6 +159,9 @@ export interface PreferencesMap {
   vacation_end_date: string;
   demo_banner_dismissed: string; // "true"|"false"
   has_seen_onboarding: string; // "true"|"false"
+  glass_render_mode: GlassRenderMode;
+  animation_refresh_rate: AnimationRefreshRate;
+  theme_tab_order: string;
   active_focus_session_json: string;
 }
 

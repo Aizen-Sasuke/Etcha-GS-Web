@@ -39,6 +39,9 @@ export const DEFAULT_PREFERENCES: PreferencesMap = {
   vacation_end_date: '',
   demo_banner_dismissed: 'false',
   has_seen_onboarding: 'true',
+  glass_render_mode: 'auto',
+  animation_refresh_rate: '120',
+  theme_tab_order: 'all,aizens_touch,favorites,custom,light,dark,glass,elemental,retro,vip',
   active_focus_session_json: '',
 };
 

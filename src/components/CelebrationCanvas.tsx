@@ -10,7 +10,7 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
   burstKey,
   accentHex,
 }) => {
-  const { theme, ambientHighlight, ambientTertiary } = useTheme();
+  const { theme, frameIntervalMs, ambientHighlight, ambientTertiary } = useTheme();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -43,38 +43,54 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
     const originX = width * 0.5;
     const originY = height * 0.42;
 
-    const particles = Array.from({ length: 42 }, (_, i) => {
-      const angle = (Math.PI * 2 * i) / 42 + (Math.random() - 0.5) * 0.35;
-      const speed = 3.5 + Math.random() * 6.5;
+    const particles = Array.from({ length: 48 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 48 + (Math.random() - 0.5) * 0.35;
+      const speed = 240 + Math.random() * 420;
       return {
         x: originX,
         y: originY,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 3.2,
+        vy: Math.sin(angle) * speed - 190,
         size: 4 + Math.random() * 5,
         rot: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 0.25,
+        vRot: (Math.random() - 0.5) * 14,
         color: palette[i % palette.length],
         alpha: 1,
       };
     });
 
     let animId = 0;
-    let frame = 0;
+    let startTime = 0;
+    let lastDraw = 0;
+    let prevStep = 0;
 
-    const tick = () => {
-      frame++;
+    const tick = (now: number) => {
+      if (!startTime) {
+        startTime = now;
+        prevStep = now;
+      }
+      const elapsedSec = (now - startTime) * 0.001;
+      if (elapsedSec >= 1.25) {
+        ctx.clearRect(0, 0, width, height);
+        return;
+      }
+      animId = requestAnimationFrame(tick);
+      if (lastDraw !== 0 && now - lastDraw < frameIntervalMs * 0.88) {
+        return;
+      }
+      const dt = Math.min(0.05, (now - prevStep) * 0.001);
+      prevStep = now;
+      lastDraw = now;
+
       ctx.clearRect(0, 0, width, height);
-      let alive = false;
       for (const p of particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += 0.22;
-        p.vx *= 0.985;
-        p.rot += p.vRot;
-        p.alpha = Math.max(0, 1 - frame / 68);
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 860 * dt;
+        p.vx *= Math.pow(0.35, dt);
+        p.rot += p.vRot * dt;
+        p.alpha = Math.max(0, 1 - elapsedSec / 1.15);
         if (p.alpha > 0.02) {
-          alive = true;
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
@@ -84,16 +100,19 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
           ctx.restore();
         }
       }
-      if (alive && frame < 75) {
-        animId = requestAnimationFrame(tick);
-      } else {
-        ctx.clearRect(0, 0, width, height);
-      }
     };
 
     animId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animId);
-  }, [burstKey, accentHex, theme.primary, theme.textPrimary, ambientHighlight, ambientTertiary]);
+  }, [
+    burstKey,
+    accentHex,
+    frameIntervalMs,
+    theme.primary,
+    theme.textPrimary,
+    ambientHighlight,
+    ambientTertiary,
+  ]);
 
   return (
     <canvas

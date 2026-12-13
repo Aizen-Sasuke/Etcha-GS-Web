@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
   Clock,
@@ -93,19 +94,29 @@ export const NavShell: React.FC<NavShellProps> = ({
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
-                <button
+                <motion.button
                   key={item.id}
                   id={`rail_nav_${item.id}`}
+                  whileHover={{ x: 2 }}
+                  whileTap={{ scale: 0.96 }}
                   onClick={() => onSelectTab(item.id)}
-                  className="group flex min-h-[44px] items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all duration-150 lg:justify-start"
+                  className="group relative flex min-h-[44px] items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors duration-150 lg:justify-start"
                   style={{
-                    backgroundColor: active ? rgba(theme.primary, 0.14) : 'transparent',
                     color: active ? accentSafe : theme.textSecondary,
                   }}
                 >
-                  <Icon className="h-5 w-5 shrink-0" />
-                  <span className="hidden whitespace-nowrap lg:inline">{item.label}</span>
-                </button>
+                  {active && (
+                    <motion.span
+                      layoutId="rail_nav_active"
+                      className="absolute inset-0 rounded-2xl"
+                      style={{ backgroundColor: rgba(theme.primary, 0.14) }}
+                    />
+                  )}
+                  <Icon className="relative z-10 h-5 w-5 shrink-0" />
+                  <span className="relative z-10 hidden whitespace-nowrap lg:inline">
+                    {item.label}
+                  </span>
+                </motion.button>
               );
             })}
           </nav>
@@ -113,9 +124,11 @@ export const NavShell: React.FC<NavShellProps> = ({
 
         {/* Bottom Rail Actions */}
         <div className="flex flex-col gap-2.5 px-1">
-          <button
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.96 }}
             onClick={onOpenFocusTimer}
-            className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all lg:justify-start glass-subtle"
+            className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium lg:justify-start glass-subtle"
             style={{
               color: focusActive ? accentSafe : theme.textPrimary,
             }}
@@ -125,33 +138,39 @@ export const NavShell: React.FC<NavShellProps> = ({
             <span className="hidden whitespace-nowrap lg:inline">
               {focusActive ? 'Focus Running' : 'Focus Timer'}
             </span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.96 }}
             onClick={onOpenSync}
-            className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all lg:justify-start glass-subtle"
+            className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium lg:justify-start glass-subtle"
             style={{ color: theme.textPrimary }}
             title="Cross-Device Sync"
           >
             <Cloud className="h-5 w-5 shrink-0" />
             <span className="hidden whitespace-nowrap lg:inline">Cloud Sync</span>
-          </button>
+          </motion.button>
 
           {!isInstalled && (isInstallable || isIOS) && (
-            <button
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
               onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
-              className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-medium transition-all lg:justify-start glass-subtle"
+              className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-medium lg:justify-start glass-subtle"
               style={{ color: theme.textSecondary }}
               title="Install Etcha App"
             >
               <Download className="h-4 w-4 shrink-0" />
               <span className="hidden whitespace-nowrap lg:inline">Install App</span>
-            </button>
+            </motion.button>
           )}
 
-          <button
+          <motion.button
+            whileHover={{ scale: 1.03, y: -1 }}
+            whileTap={{ scale: 0.95 }}
             onClick={onNewHabit}
-            className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-semibold shadow-md transition-transform active:scale-[0.97]"
+            className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-semibold shadow-md"
             style={{
               backgroundColor: theme.primary,
               color: onPrimary,
@@ -160,7 +179,7 @@ export const NavShell: React.FC<NavShellProps> = ({
           >
             <Plus className="h-5 w-5 shrink-0" />
             <span className="hidden whitespace-nowrap lg:inline">New Habit</span>
-          </button>
+          </motion.button>
         </div>
       </aside>
 
@@ -175,33 +194,45 @@ export const NavShell: React.FC<NavShellProps> = ({
             <span>Offline Mode — All habits and logs are saved locally on this device.</span>
           </div>
         )}
-        {children}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 12, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.99 }}
+          >
+            {children}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Mobile Floating Primary + FAB & Liquid Glass Bottom Dock (< 768px) */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(10px,env(safe-area-inset-bottom))] md:hidden">
         <div className="mb-2 flex w-full max-w-md items-center justify-end gap-2">
           {!isInstalled && (isInstallable || isIOS) && (
-            <button
+            <motion.button
+              whileTap={{ scale: 0.94 }}
               onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
               className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg glass-dock"
               style={{ color: theme.textPrimary }}
             >
               <Download className="h-3.5 w-3.5" />
               <span>Install</span>
-            </button>
+            </motion.button>
           )}
-          <button
+          <motion.button
+            whileHover={{ scale: 1.06 }}
+            whileTap={{ scale: 0.9 }}
             onClick={onNewHabit}
             aria-label="Create new habit"
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-xl transition-transform active:scale-95"
+            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-xl"
             style={{
               backgroundColor: theme.primary,
               color: onPrimary,
             }}
           >
             <Plus className="h-5 w-5" />
-          </button>
+          </motion.button>
         </div>
 
         <nav
@@ -212,21 +243,28 @@ export const NavShell: React.FC<NavShellProps> = ({
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 id={`nav_${item.id}`}
+                whileTap={{ scale: 0.92 }}
                 onClick={() => onSelectTab(item.id)}
-                className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition-all duration-150"
+                className="relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition-colors duration-150"
                 style={{
-                  backgroundColor: active ? rgba(theme.primary, 0.14) : 'transparent',
                   color: active ? accentSafe : theme.textSecondary,
                 }}
               >
-                <Icon className="h-5 w-5" />
-                <span className="text-[11px] font-medium whitespace-nowrap">
+                {active && (
+                  <motion.span
+                    layoutId="mobile_nav_active"
+                    className="absolute inset-0 rounded-2xl"
+                    style={{ backgroundColor: rgba(theme.primary, 0.14) }}
+                  />
+                )}
+                <Icon className="relative z-10 h-5 w-5" />
+                <span className="relative z-10 text-[11px] font-medium whitespace-nowrap">
                   {item.label}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
         </nav>

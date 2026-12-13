@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import {
   Archive,
   Bell,
@@ -7,6 +8,7 @@ import {
   Crown,
   Database,
   Download,
+  Lock,
   Palette,
   Plane,
   RotateCcw,
@@ -16,13 +18,16 @@ import {
   Waves,
 } from 'lucide-react';
 import {
+  AnimationRefreshRate,
   CellShape,
   CheckmarkStyle,
+  GlassRenderMode,
   PreferencesMap,
 } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { contrastOn, rgba } from '../theme/contrast';
 import {
+  BUILT_IN_THEMES,
   CELL_SHAPE_OPTIONS,
   CHECKMARK_STYLE_OPTIONS,
   FONT_DEFINITIONS,
@@ -65,7 +70,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearDemo,
   onRequestNotificationPermission,
 }) => {
-  const { theme, accentSafe, onPrimary } = useTheme();
+  const { theme, accentSafe, onPrimary, isLockedPack, refreshRate } = useTheme();
   const { isInstallable, isInstalled, install } = usePWAInstall();
 
   const currentFont =
@@ -162,7 +167,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Theme Studio
                 </p>
                 <p className="text-xs" style={{ color: theme.textSecondary }}>
-                  {theme.name} (47 built-in + custom)
+                  {theme.name} ({BUILT_IN_THEMES.length} built-in + custom)
                 </p>
               </div>
             </div>
@@ -177,7 +182,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             onClick={onOpenTypographyStudio}
-            className="flex min-h-[60px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-subtle"
+            disabled={isLockedPack}
+            className={`flex min-h-[60px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-subtle ${
+              isLockedPack ? 'cursor-not-allowed opacity-60' : ''
+            }`}
           >
             <div className="flex items-center gap-3">
               <Type className="h-5 w-5" style={{ color: accentSafe }} />
@@ -186,27 +194,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Typography Studio
                 </p>
                 <p className="text-xs" style={{ color: theme.textSecondary }}>
-                  {currentFont}
+                  {isLockedPack ? `Locked by ${theme.name} pack` : currentFont}
                 </p>
               </div>
             </div>
-            <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-              Aa
-            </span>
+            {isLockedPack ? (
+              <Lock className="h-4 w-4 shrink-0" style={{ color: theme.textSecondary }} />
+            ) : (
+              <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                Aa
+              </span>
+            )}
           </button>
         </div>
 
+        {isLockedPack && (
+          <div
+            className="flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 glass-subtle"
+          >
+            <div className="flex items-center gap-2.5">
+              <Lock className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                <span className="font-semibold" style={{ color: theme.textPrimary }}>
+                  Complete Theme Pack:
+                </span>{' '}
+                {theme.packSummary || 'Exclusive box shapes, calendar tiles, and font are curated as a locked set.'}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Calendar Cell Shape */}
         <div className="space-y-2">
-          <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
-            Calendar Cell Shape
-          </p>
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+              Calendar Cell Shape
+            </p>
+            {isLockedPack && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: accentSafe }}>
+                <Lock className="h-3 w-3" />
+                Pack locked
+              </span>
+            )}
+          </div>
+          <div
+            className={`flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar ${
+              isLockedPack ? 'pointer-events-none opacity-50' : ''
+            }`}
+          >
             {CELL_SHAPE_OPTIONS.map((opt) => {
               const active = prefs.calendar_cell_shape === opt.id;
               return (
                 <button
                   key={opt.id}
+                  disabled={isLockedPack}
                   onClick={() =>
                     onUpdatePref('calendar_cell_shape', opt.id as CellShape)
                   }
@@ -225,15 +266,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Checkmark Style */}
         <div className="space-y-2">
-          <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
-            Checkmark Style
-          </p>
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+              Checkmark Style
+            </p>
+            {isLockedPack && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: accentSafe }}>
+                <Lock className="h-3 w-3" />
+                Pack locked
+              </span>
+            )}
+          </div>
+          <div
+            className={`flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar ${
+              isLockedPack ? 'pointer-events-none opacity-50' : ''
+            }`}
+          >
             {CHECKMARK_STYLE_OPTIONS.map((opt) => {
               const active = prefs.checkmark_style === opt.id;
               return (
                 <button
                   key={opt.id}
+                  disabled={isLockedPack}
                   onClick={() =>
                     onUpdatePref('checkmark_style', opt.id as CheckmarkStyle)
                   }
@@ -247,6 +301,89 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Glass Surface Engine */}
+        <div className="space-y-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                Glass Surface Engine
+              </p>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                Actual Glass uses zero-blur bevel refraction; Auto uses Actual Glass on Aizen&apos;s touch
+              </p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'optical', label: 'Actual Glass' },
+                  { id: 'blur', label: 'CSS Blur' },
+                ] as { id: GlassRenderMode; label: string }[]
+              ).map((opt) => {
+                const currentMode = (prefs.glass_render_mode || 'auto') as GlassRenderMode;
+                const active = currentMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    onClick={() => onUpdatePref('glass_render_mode', opt.id)}
+                    className="relative min-h-[34px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors"
+                    style={{
+                      color: active ? onPrimary : theme.textSecondary,
+                    }}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="settings_glass_pill"
+                        className="absolute inset-0 rounded-lg"
+                        style={{ backgroundColor: theme.primary }}
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Animation Refresh Rate (60Hz / 100Hz / 120Hz) */}
+        <div className="space-y-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                Motion Frame Rate
+              </p>
+              <p className="text-xs" style={{ color: theme.textSecondary }}>
+                Tunes canvas shaders and spring physics cadence across all views
+              </p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+              {(['60', '100', '120'] as AnimationRefreshRate[]).map((hz) => {
+                const active = refreshRate === hz;
+                return (
+                  <button
+                    key={hz}
+                    onClick={() => onUpdatePref('animation_refresh_rate', hz)}
+                    className="relative min-h-[34px] shrink-0 rounded-lg px-3 py-1 text-xs font-bold tabular-nums whitespace-nowrap transition-colors"
+                    style={{
+                      color: active ? onPrimary : theme.textSecondary,
+                    }}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="settings_hz_pill"
+                        className="absolute inset-0 rounded-lg"
+                        style={{ backgroundColor: theme.primary }}
+                      />
+                    )}
+                    <span className="relative z-10">{hz}Hz</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

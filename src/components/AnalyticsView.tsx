@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Award, Flame, Sparkles, TrendingUp } from 'lucide-react';
 import { HabitEntry, PreferencesMap, Tracker } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
@@ -197,23 +198,35 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         <div className="flex items-center gap-1 rounded-2xl p-1 glass-subtle">
           <button
             onClick={() => setSubTab('overview')}
-            className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors"
+            className="relative min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             style={{
-              backgroundColor: subTab === 'overview' ? theme.primary : 'transparent',
               color: subTab === 'overview' ? contrastOn(theme.primary) : theme.textSecondary,
             }}
           >
-            Analytics & Streaks
+            {subTab === 'overview' && (
+              <motion.span
+                layoutId="analytics_subtab"
+                className="absolute inset-0 rounded-xl"
+                style={{ backgroundColor: theme.primary }}
+              />
+            )}
+            <span className="relative z-10">Analytics & Streaks</span>
           </button>
           <button
             onClick={() => setSubTab('heatmap')}
-            className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors"
+            className="relative min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             style={{
-              backgroundColor: subTab === 'heatmap' ? theme.primary : 'transparent',
               color: subTab === 'heatmap' ? contrastOn(theme.primary) : theme.textSecondary,
             }}
           >
-            Year Heatmap
+            {subTab === 'heatmap' && (
+              <motion.span
+                layoutId="analytics_subtab"
+                className="absolute inset-0 rounded-xl"
+                style={{ backgroundColor: theme.primary }}
+              />
+            )}
+            <span className="relative z-10">Year Heatmap</span>
           </button>
         </div>
       </div>
@@ -224,10 +237,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           const selected = t.id === current.id;
           const tAccent = t.accentColor || theme.primary;
           return (
-            <button
+            <motion.button
               key={t.id}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.95 }}
               onClick={() => onSelectTracker(t.id)}
-              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all"
+              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
               style={{
                 backgroundColor: selected
                   ? tAccent
@@ -241,32 +256,39 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {t.isArchived && (
                 <span className="opacity-70 text-[10px]">(Archived)</span>
               )}
-            </button>
+            </motion.button>
           );
         })}
       </div>
 
-      {subTab === 'overview' ? (
-        <div className="space-y-5">
+      <AnimatePresence mode="wait">
+        {subTab === 'overview' ? (
+          <motion.div
+            key="overview"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="space-y-5"
+          >
           {/* 4 Summary Cards */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-3xl p-4 glass-card">
+            <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
                 Total logged days
               </p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
                 {metrics.totalDays}
               </p>
-            </div>
-            <div className="rounded-3xl p-4 glass-card">
+            </motion.div>
+            <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
                 Total count
               </p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
                 {metrics.totalCount}
               </p>
-            </div>
-            <div className="rounded-3xl p-4 glass-card">
+            </motion.div>
+            <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
                 Habit Strength
               </p>
@@ -276,8 +298,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <p className="text-[11px]" style={{ color: theme.textSecondary }}>
                 {metrics.strengthLabel}
               </p>
-            </div>
-            <div className="rounded-3xl p-4 glass-card">
+            </motion.div>
+            <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
                 Active / Best streak
               </p>
@@ -288,7 +310,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   / {metrics.bestStreak}
                 </span>
               </p>
-            </div>
+            </motion.div>
           </div>
 
           {/* Range toggle + Monthly Consistency */}
@@ -303,10 +325,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </span>
               </div>
               <div className="h-2.5 w-full overflow-hidden rounded-full glass-subtle">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{ width: `${monthConsistency.pct}%` }}
+                  className="h-full rounded-full"
                   style={{
-                    width: `${monthConsistency.pct}%`,
                     backgroundColor: habitAccent,
                   }}
                 />
@@ -316,23 +339,35 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
               <button
                 onClick={() => setRangeMode('year')}
-                className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
+                className="relative min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
                 style={{
-                  backgroundColor: rangeMode === 'year' ? habitAccent : 'transparent',
                   color: rangeMode === 'year' ? contrastOn(habitAccent) : theme.textSecondary,
                 }}
               >
-                This Year
+                {rangeMode === 'year' && (
+                  <motion.span
+                    layoutId="analytics_range"
+                    className="absolute inset-0 rounded-lg"
+                    style={{ backgroundColor: habitAccent }}
+                  />
+                )}
+                <span className="relative z-10">This Year</span>
               </button>
               <button
                 onClick={() => setRangeMode('all')}
-                className="min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
+                className="relative min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
                 style={{
-                  backgroundColor: rangeMode === 'all' ? habitAccent : 'transparent',
                   color: rangeMode === 'all' ? contrastOn(habitAccent) : theme.textSecondary,
                 }}
               >
-                All Time
+                {rangeMode === 'all' && (
+                  <motion.span
+                    layoutId="analytics_range"
+                    className="absolute inset-0 rounded-lg"
+                    style={{ backgroundColor: habitAccent }}
+                  />
+                )}
+                <span className="relative z-10">All Time</span>
               </button>
             </div>
           </div>
@@ -348,7 +383,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <TrendingUp className="h-4 w-4" style={{ color: habitAccentSafe }} />
               </div>
               <div className="flex h-44 items-end gap-1.5 pt-2">
-                {monthlyData.months.map((m) => {
+                {monthlyData.months.map((m, idx) => {
                   const hPct = Math.max(6, Math.round((m.count / monthlyData.max) * 100));
                   return (
                     <div
@@ -362,9 +397,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         {m.count > 0 ? m.count : ''}
                       </span>
                       <div className="flex w-full flex-1 items-end">
-                        <div
-                          className="w-full rounded-t-lg transition-all duration-300"
+                        <motion.div
+                          key={`${current.id}_${rangeMode}_${m.label}_${m.count}`}
+                          initial={{ scaleY: 0, opacity: 0.35 }}
+                          animate={{ scaleY: 1, opacity: 1 }}
+                          transition={{ delay: idx * 0.025 }}
+                          className="w-full rounded-t-lg"
                           style={{
+                            transformOrigin: 'bottom',
                             height: `${m.count > 0 ? hPct : 5}%`,
                             backgroundColor:
                               m.count > 0
@@ -409,9 +449,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         {val > 0 ? val : ''}
                       </span>
                       <div className="flex w-full flex-1 items-end">
-                        <div
-                          className="w-full rounded-t-xl transition-all duration-300"
+                        <motion.div
+                          key={`${current.id}_${rangeMode}_${lbl}_${val}`}
+                          initial={{ scaleY: 0, opacity: 0.35 }}
+                          animate={{ scaleY: 1, opacity: 1 }}
+                          transition={{ delay: idx * 0.03 }}
+                          className="w-full rounded-t-xl"
                           style={{
+                            transformOrigin: 'bottom',
                             height: `${val > 0 ? hPct : 5}%`,
                             backgroundColor:
                               val > 0 ? habitAccent : rgba(theme.border, 0.14),
@@ -445,9 +490,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 {milestones.map((m) => {
                   const unlocked = metrics.bestStreak >= m;
                   return (
-                    <div
+                    <motion.div
                       key={m}
-                      className="flex flex-col items-center justify-center rounded-2xl p-3 text-center transition-all"
+                      whileHover={{ scale: 1.05, y: -2 }}
+                      className="flex flex-col items-center justify-center rounded-2xl p-3 text-center"
                       style={{
                         backgroundColor: unlocked
                           ? rgba(habitAccent, 0.18)
@@ -466,7 +512,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         {m}
                         {milestoneUnit}
                       </span>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>
@@ -482,21 +528,30 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
               <div className="space-y-2.5">
                 {insights.map((line, i) => (
-                  <div
+                  <motion.div
                     key={i}
+                    initial={{ opacity: 0, x: -6 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: i * 0.04 }}
                     className="rounded-2xl px-4 py-3 text-sm glass-subtle"
                     style={{ color: theme.textPrimary }}
                   >
                     {line}
-                  </div>
+                  </motion.div>
                 ))}
               </div>
             </div>
           </div>
-        </div>
+        </motion.div>
       ) : (
         /* Tab 2: Year Heatmap */
-        <div className="rounded-3xl p-5 glass-card space-y-5">
+        <motion.div
+          key="heatmap"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          className="rounded-3xl p-5 glass-card space-y-5"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
@@ -507,12 +562,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </p>
             </div>
             {selectedHeatDay && (
-              <div
+              <motion.div
+                key={selectedHeatDay.date}
+                initial={{ scale: 0.9, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
                 className="rounded-xl px-3 py-1.5 text-xs font-semibold tabular-nums glass-elevated"
                 style={{ color: theme.textPrimary }}
               >
                 {selectedHeatDay.date}: {selectedHeatDay.count}×
-              </div>
+              </motion.div>
             )}
           </div>
 
@@ -538,8 +596,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           : Math.min(1, 0.35 + (cell.count / Math.max(1, current.targetCount)) * 0.65);
 
                       return (
-                        <button
+                        <motion.button
                           key={cell.date}
+                          whileHover={{ scale: 1.35 }}
+                          whileTap={{ scale: 0.85 }}
                           onClick={() =>
                             setSelectedHeatDay({ date: cell.date, count: cell.count })
                           }
@@ -547,7 +607,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                             setSelectedHeatDay({ date: cell.date, count: cell.count })
                           }
                           title={`${cell.date}: ${cell.count}`}
-                          className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px] transition-transform hover:scale-125"
+                          className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px]"
                           style={{
                             backgroundColor:
                               intensity === 0
@@ -579,8 +639,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             ))}
             <span>More</span>
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 };
