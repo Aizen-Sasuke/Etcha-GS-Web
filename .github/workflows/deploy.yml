@@ -37,6 +37,9 @@ jobs:
       - name: Typecheck
         run: npm run lint
 
+      - name: Run tests
+        run: npm test
+
       - name: Build
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/

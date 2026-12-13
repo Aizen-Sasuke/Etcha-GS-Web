@@ -4,6 +4,108 @@ import { rgba } from '../theme/contrast';
 import { AIZEN_PACK_ASSETS } from '../theme/packAssets';
 import { WebGLMaterialCanvas } from './WebGLMaterialCanvas';
 
+export interface BackdropLoopDeps {
+  shouldAnimate: boolean;
+  paused: boolean;
+  initialVisible?: boolean;
+  initialInViewport?: boolean;
+  frameIntervalMs: number;
+  drawFrame: (timeMs: number) => void;
+  scheduleRaf?: (cb: (timeMs: number) => void) => number;
+  cancelRaf?: (id: number) => void;
+}
+
+export interface BackdropLoopController {
+  start: () => void;
+  setPaused: (nextPaused: boolean) => void;
+  setVisible: (nextVisible: boolean) => void;
+  setInViewport: (nextInViewport: boolean) => void;
+  dispose: () => void;
+  getPendingFrameId: () => number;
+}
+
+export function createBackdropLoopController({
+  shouldAnimate,
+  paused: initialPaused,
+  initialVisible = true,
+  initialInViewport = true,
+  frameIntervalMs,
+  drawFrame,
+  scheduleRaf = (cb) => requestAnimationFrame(cb),
+  cancelRaf = (id) => cancelAnimationFrame(id),
+}: BackdropLoopDeps): BackdropLoopController {
+  let paused = initialPaused;
+  let isVisible = initialVisible;
+  let isInViewport = initialInViewport;
+  let disposed = false;
+  let animId = 0;
+  let lastRenderTime = 0;
+
+  const shouldRun = () =>
+    !disposed && shouldAnimate && !paused && isVisible && isInViewport;
+
+  const cancelPending = () => {
+    if (animId !== 0) {
+      cancelRaf(animId);
+      animId = 0;
+    }
+  };
+
+  const scheduleNext = () => {
+    if (!shouldRun() || animId !== 0) return;
+    animId = scheduleRaf(onFrame);
+  };
+
+  const onFrame = (timeMs: number) => {
+    animId = 0;
+    if (!shouldRun()) return;
+    if (lastRenderTime === 0 || timeMs - lastRenderTime >= frameIntervalMs * 0.88) {
+      lastRenderTime = timeMs;
+      drawFrame(timeMs);
+    }
+    scheduleNext();
+  };
+
+  const sync = () => {
+    if (shouldRun()) {
+      if (animId === 0) {
+        lastRenderTime = 0;
+        scheduleNext();
+      }
+    } else {
+      cancelPending();
+    }
+  };
+
+  return {
+    start: () => {
+      if (disposed) return;
+      if (shouldRun()) {
+        scheduleNext();
+      } else {
+        drawFrame(0);
+      }
+    },
+    setPaused: (nextPaused: boolean) => {
+      paused = nextPaused;
+      sync();
+    },
+    setVisible: (nextVisible: boolean) => {
+      isVisible = nextVisible;
+      sync();
+    },
+    setInViewport: (nextInViewport: boolean) => {
+      isInViewport = nextInViewport;
+      sync();
+    },
+    dispose: () => {
+      disposed = true;
+      cancelPending();
+    },
+    getPendingFrameId: () => animId,
+  };
+}
+
 interface AmbientBackdropProps {
   ambientMotionEnabled: boolean;
   scoped?: boolean;
@@ -60,11 +162,8 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animId = 0;
     let width = 0;
     let height = 0;
-    let isVisible = typeof document !== 'undefined' ? !document.hidden : true;
-    let isInViewport = true;
 
     const resize = () => {
       const parent = canvas.parentElement;
@@ -165,16 +264,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
       };
     }
 
-    let lastRenderTime = 0;
-
-    const renderFrame = (timeMs: number) => {
-      if (shouldAnimate) {
-        animId = requestAnimationFrame(renderFrame);
-        if (lastRenderTime !== 0 && timeMs - lastRenderTime < frameIntervalMs * 0.88) {
-          return;
-        }
-        lastRenderTime = timeMs;
-      }
+    const drawFrame = (timeMs: number) => {
       const t = timeMs * 0.001;
       ctx.clearRect(0, 0, width, height);
 
@@ -502,28 +592,19 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.fill();
         });
       }
-      if (shouldAnimate && !paused && isVisible && isInViewport) {
-        animId = requestAnimationFrame(renderFrame);
-      } else {
-        animId = 0;
-      }
     };
 
-    const scheduleIfActive = () => {
-      if (shouldAnimate && !paused && isVisible && isInViewport) {
-        if (!animId) {
-          lastRenderTime = 0;
-          animId = requestAnimationFrame(renderFrame);
-        }
-      } else if (animId) {
-        cancelAnimationFrame(animId);
-        animId = 0;
-      }
-    };
+    const loop = createBackdropLoopController({
+      shouldAnimate,
+      paused,
+      initialVisible: typeof document !== 'undefined' ? !document.hidden : true,
+      initialInViewport: true,
+      frameIntervalMs,
+      drawFrame,
+    });
 
     const handleVisibilityChange = () => {
-      isVisible = typeof document !== 'undefined' ? !document.hidden : true;
-      scheduleIfActive();
+      loop.setVisible(typeof document !== 'undefined' ? !document.hidden : true);
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -533,29 +614,23 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
     if (scoped && typeof IntersectionObserver !== 'undefined') {
       io = new IntersectionObserver(
         (entries) => {
-          isInViewport = entries.some((entry) => entry.isIntersecting);
-          scheduleIfActive();
+          loop.setInViewport(entries.some((entry) => entry.isIntersecting));
         },
         { threshold: 0.01 }
       );
       io.observe(canvas);
     }
 
-    if (shouldAnimate && !paused && isVisible && isInViewport) {
-      animId = requestAnimationFrame(renderFrame);
-    } else {
-      // Always render one crisp static frame even when paused or reduced-motion
-      renderFrame(0);
-    }
+    loop.start();
 
     return () => {
+      loop.dispose();
       if (ro) ro.disconnect();
       if (io) io.disconnect();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       window.removeEventListener('resize', resize);
-      if (animId) cancelAnimationFrame(animId);
       flashRef.current = 0;
       const targetEl = flashTargetEl();
       if (targetEl) {
