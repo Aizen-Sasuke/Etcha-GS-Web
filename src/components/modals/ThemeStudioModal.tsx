@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
-  Flame,
   Lock,
   RotateCcw,
   Search,
@@ -15,6 +14,9 @@ import {
 } from 'lucide-react';
 import {
   AnimationRefreshRate,
+  CellShape,
+  CheckmarkStyle,
+  FontKey,
   GlassRenderMode,
   PreferencesMap,
   ThemeCategory,
@@ -36,6 +38,7 @@ import {
   hexToRgb,
   rgba,
 } from '../../theme/contrast';
+import { ScopedThemePreview } from './ScopedThemePreview';
 
 interface ThemeStudioModalProps {
   prefs: PreferencesMap;
@@ -75,11 +78,10 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
   onOpenSupporterVault,
   onClose,
 }) => {
-  const { theme, onPrimary, accentSafe, glassMode, refreshRate } = useTheme();
+  const { theme, onPrimary, accentSafe, refreshRate } = useTheme();
   const [activeCat, setActiveCat] = useState<StudioTabId>('all');
   const [query, setQuery] = useState('');
   const [previewThemeId, setPreviewThemeId] = useState<string>(prefs.selected_theme);
-  const [previewCells, setPreviewCells] = useState<boolean[]>([true, true, false, true, true]);
   const [isReorderingTabs, setIsReorderingTabs] = useState(false);
   const [draggedTabId, setDraggedTabId] = useState<StudioTabId | null>(null);
 
@@ -174,10 +176,13 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
     () => resolveTheme(previewThemeId, customPrimary, customBg),
     [previewThemeId, customPrimary, customBg]
   );
-  const previewPackAsset = AIZEN_PACK_ASSETS[previewTheme.id];
   const previewIsActive = prefs.selected_theme === previewTheme.id;
   const previewLocked = Boolean(previewTheme.isSupporterOnly && !isSupporter);
-  const previewOnPrimary = contrastOn(previewTheme.primary);
+
+  const currentGlassMode = (prefs.glass_render_mode || 'auto') as GlassRenderMode;
+  const currentFontKey = (prefs.selected_font || 'space_grotesk') as FontKey;
+  const currentCellShape = (prefs.calendar_cell_shape || 'rounded_square') as CellShape;
+  const currentCheckmark = (prefs.checkmark_style || 'tick') as CheckmarkStyle;
 
   const moveTab = (id: StudioTabId, delta: -1 | 1) => {
     const idx = orderedTabIds.indexOf(id);
@@ -205,63 +210,44 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
     const nextHex = hslToHex(hue, Math.max(12, activeHsl.s || 70), lightness);
     if (editingTarget === 'primary') {
       setCustomPrimary(nextHex);
-      onUpdateCustomColors(nextHex, customBg);
     } else {
       setCustomBg(nextHex);
-      onUpdateCustomColors(customPrimary, nextHex);
     }
     setPreviewThemeId('custom');
   };
 
-  const handlePickTheme = (t: ThemeDefinition) => {
-    setPreviewThemeId(t.id);
+  const handleApplyTheme = (t: ThemeDefinition) => {
     if (t.isSupporterOnly && !isSupporter) {
       onOpenSupporterVault();
       return;
     }
+    if (t.id === 'custom') {
+      onUpdateCustomColors(
+        normalizeHex(customPrimary, '#C32021'),
+        normalizeHex(customBg, '#EBE4D3')
+      );
+    }
     onSelectTheme(t.id);
   };
-
-  const previewClipPath =
-    previewTheme.id === 'frost_x_glass'
-      ? 'polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px)'
-      : previewTheme.id === 'bioluminescent_abyss'
-      ? 'polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px)'
-      : previewTheme.id === 'obsidian_magma'
-      ? 'polygon(8px 0, calc(100% - 16px) 0, 100% 16px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 16px 100%, 0 calc(100% - 16px), 0 8px)'
-      : previewTheme.id === 'holographic_prism'
-      ? 'polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px)'
-      : undefined;
-
-  const previewRadius =
-    previewTheme.id === 'summer_melt'
-      ? '20px 24px 32px 26px'
-      : previewTheme.id === 'liquid_mercury'
-      ? '26px 10px 26px 10px'
-      : previewTheme.id === 'sakura_twilight'
-      ? '26px 6px 26px 6px'
-      : previewClipPath
-      ? '4px'
-      : '16px';
 
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2.5 sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 18 }}
+        initial={{ opacity: 0, scale: 0.95, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 14 }}
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl glass-modal"
+        exit={{ opacity: 0, scale: 0.96, y: 12 }}
+        className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
+        {/* Top Studio Workspace Header */}
         <div
-          className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5"
+          className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-5"
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
           <div>
@@ -269,7 +255,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
               Theme Studio
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>
-              {BUILT_IN_THEMES.length} themes · Preview live, reorder tabs &amp; tune {refreshRate}Hz optics
+              {BUILT_IN_THEMES.length} themes · Inspect live components before applying · {refreshRate}Hz optics
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -311,8 +297,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                   { id: 'blur', label: 'CSS Blur' },
                 ] as { id: GlassRenderMode; label: string }[]
               ).map((opt) => {
-                const currentMode = (prefs.glass_render_mode || 'auto') as GlassRenderMode;
-                const active = currentMode === opt.id;
+                const active = currentGlassMode === opt.id;
                 return (
                   <button
                     key={opt.id}
@@ -346,584 +331,473 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
           </div>
         </div>
 
-        {/* Pinned Interactive Live Mini App Preview Bar */}
-        <div
-          className="border-b px-5 py-3"
-          style={{ borderColor: rgba(theme.border, 0.14) }}
-        >
-          <motion.div
-            key={previewTheme.id}
-            initial={{ opacity: 0.75, scale: 0.99 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="relative overflow-hidden rounded-2xl p-3 sm:p-3.5"
-            style={{
-              background: `linear-gradient(135deg, ${previewTheme.ambientStart || previewTheme.background} 0%, ${previewTheme.ambientEnd || previewTheme.background} 100%)`,
-              border: `1px solid ${rgba(previewTheme.border, 0.35)}`,
-              color: previewTheme.textPrimary,
-            }}
+        {/* Two-Column Creative Workspace Body */}
+        <div className="flex-1 overflow-y-auto lg:grid lg:grid-cols-12 lg:overflow-hidden">
+          {/* LEFT STAGE: Isolated Scoped Live Preview */}
+          <div
+            className="border-b p-4 sm:p-5 lg:col-span-5 lg:border-b-0 lg:border-r lg:overflow-y-auto"
+            style={{ borderColor: rgba(theme.border, 0.14) }}
           >
-            {previewPackAsset?.textureSvg && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 opacity-60"
-                style={{
-                  backgroundImage: `url("${previewPackAsset.textureSvg}")`,
-                  backgroundRepeat: 'repeat',
-                }}
-              />
-            )}
+            <ScopedThemePreview
+              theme={previewTheme}
+              fontKey={currentFontKey}
+              glassRenderMode={currentGlassMode}
+              refreshRate={refreshRate}
+              cellShape={currentCellShape}
+              checkmarkStyle={currentCheckmark}
+              isApplied={previewIsActive}
+              isLocked={previewLocked}
+              onApply={() => handleApplyTheme(previewTheme)}
+            />
+          </div>
 
-            <div className="relative z-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              {/* Mini Habit Card Replica */}
-              <div
-                className="flex flex-1 items-center justify-between gap-3 px-3.5 py-2.5"
-                style={{
-                  backgroundColor: rgba(
-                    previewTheme.card,
-                    glassMode === 'optical' ? 0.56 : 0.78
-                  ),
-                  backdropFilter:
-                    glassMode === 'optical' ? 'saturate(150%)' : 'blur(12px)',
-                  border: `1px solid ${rgba(previewTheme.border, 0.3)}`,
-                  borderRadius: previewRadius,
-                  clipPath: previewClipPath,
-                }}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  {previewPackAsset?.iconSvg ? (
-                    <img
-                      src={previewPackAsset.iconSvg}
-                      alt=""
-                      className="h-7 w-7 shrink-0 object-contain"
-                    />
-                  ) : (
-                    <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold"
-                      style={{
-                        backgroundColor: previewTheme.primary,
-                        color: previewOnPrimary,
-                      }}
-                    >
-                      <Flame className="h-3.5 w-3.5" />
-                    </span>
-                  )}
-                  <div className="min-w-0">
-                    <p
-                      className="truncate text-xs font-bold sm:text-sm"
-                      style={{
-                        fontFamily: previewTheme.displayFont
-                          ? `${previewTheme.displayFont}, inherit`
-                          : undefined,
-                      }}
-                    >
-                      {previewTheme.name}
-                    </p>
-                    <p
-                      className="truncate text-[11px]"
-                      style={{ color: previewTheme.textSecondary }}
-                    >
-                      {previewTheme.category === 'aizens_touch'
-                        ? previewTheme.packSummary || 'Complete Optical Glass Pack'
-                        : `${previewTheme.isDark ? 'Dark' : 'Light'} · ${
-                            glassMode === 'optical' ? 'Actual Glass' : 'CSS Blur'
-                          }`}
-                    </p>
-                  </div>
+          {/* RIGHT BROWSER: Search, Reorderable Tabs, Cards & Custom Studio */}
+          <div className="flex flex-col lg:col-span-7 lg:overflow-hidden">
+            {/* Search + Reorderable Category Tabs */}
+            <div className="space-y-2.5 px-4 pt-4 sm:px-5">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
+                    style={{ color: theme.textSecondary }}
+                  />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search themes (FrostXGlass, Melt, Rain, Mercury, Prism)..."
+                    className="theme-input min-h-[38px] w-full rounded-2xl pl-10 pr-4 text-sm"
+                    style={{ color: theme.textPrimary }}
+                  />
                 </div>
 
-                {/* Interactive Mini Day Tiles inside Preview */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {previewCells.map((done, i) => (
-                    <motion.button
-                      key={i}
-                      whileHover={{ scale: 1.12 }}
-                      whileTap={{ scale: 0.86 }}
-                      onClick={() =>
-                        setPreviewCells((prev) =>
-                          prev.map((v, idx) => (idx === i ? !v : v))
-                        )
-                      }
-                      title="Tap to test check-in animation"
-                      className="flex h-7 w-7 items-center justify-center text-[10px] font-bold transition-colors"
-                      style={{
-                        borderRadius:
-                          previewTheme.packCellShape === 'mercury_orb' ||
-                          previewTheme.packCellShape === 'raindrop'
-                            ? '9999px'
-                            : previewTheme.packCellShape === 'melting_blob'
-                            ? '9px 11px 14px 10px'
-                            : '7px',
-                        backgroundColor: done
-                          ? previewTheme.primary
-                          : rgba(previewTheme.border, 0.14),
-                        color: done ? previewOnPrimary : previewTheme.textPrimary,
-                        border: `1px solid ${rgba(previewTheme.border, 0.25)}`,
-                      }}
-                    >
-                      {done ? <Check className="h-3.5 w-3.5 stroke-[2.75]" /> : i + 12}
-                    </motion.button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Preview Apply Bar CTA */}
-              <div className="flex shrink-0 items-center justify-end gap-2">
                 <motion.button
-                  whileTap={{ scale: 0.94 }}
-                  onClick={() => handlePickTheme(previewTheme)}
-                  disabled={previewIsActive}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shadow-sm disabled:opacity-75"
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => setIsReorderingTabs((v) => !v)}
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
                   style={{
-                    backgroundColor: previewTheme.primary,
-                    color: previewOnPrimary,
+                    backgroundColor: isReorderingTabs ? theme.primary : undefined,
+                    color: isReorderingTabs ? onPrimary : theme.textPrimary,
                   }}
+                  title="Reorder category tabs"
                 >
-                  {previewLocked ? (
-                    <>
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Unlock Pack</span>
-                    </>
-                  ) : previewIsActive ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" />
-                      <span>Applied</span>
-                    </>
-                  ) : (
-                    <span>Apply Theme</span>
-                  )}
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>{isReorderingTabs ? 'Done' : 'Swap Tabs'}</span>
                 </motion.button>
+
+                {isReorderingTabs && (
+                  <motion.button
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={() => onUpdateTabOrder(DEFAULT_TAB_IDS.join(','))}
+                    className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
+                    style={{ color: accentSafe }}
+                    title="Reset default tab order"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Reset</span>
+                  </motion.button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {orderedTabIds.map((id, idx) => {
+                  const active = activeCat === id;
+                  const isDragging = draggedTabId === id;
+                  return (
+                    <motion.div
+                      key={id}
+                      layout
+                      draggable
+                      onDragStart={() => setDraggedTabId(id)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => handleTabDrop(id)}
+                      onDragEnd={() => setDraggedTabId(null)}
+                      className={`relative flex shrink-0 items-center rounded-xl transition-opacity ${
+                        isDragging ? 'opacity-45' : 'opacity-100'
+                      }`}
+                      style={{
+                        backgroundColor: active
+                          ? theme.primary
+                          : rgba(theme.border, 0.08),
+                        color: active ? onPrimary : theme.textPrimary,
+                      }}
+                    >
+                      {isReorderingTabs && idx > 0 && (
+                        <button
+                          onClick={() => moveTab(id, -1)}
+                          aria-label={`Move ${tabMetaMap[id]} left`}
+                          className="flex h-8 w-6 items-center justify-center opacity-80 hover:opacity-100"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+
+                      <button
+                        onClick={() => {
+                          setActiveCat(id);
+                          if (id === 'custom') setPreviewThemeId('custom');
+                        }}
+                        className="min-h-[34px] shrink-0 px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                      >
+                        {tabMetaMap[id]}
+                      </button>
+
+                      {isReorderingTabs && idx < orderedTabIds.length - 1 && (
+                        <button
+                          onClick={() => moveTab(id, 1)}
+                          aria-label={`Move ${tabMetaMap[id]} right`}
+                          className="flex h-8 w-6 items-center justify-center opacity-80 hover:opacity-100"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </motion.div>
+                  );
+                })}
               </div>
             </div>
-          </motion.div>
-        </div>
 
-        {/* Search + Reorderable Category Tabs */}
-        <div className="space-y-2.5 px-5 pt-3.5">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2"
-                style={{ color: theme.textSecondary }}
-              />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search 56 themes (e.g. FrostXGlass, Rain, Melt, Mercury, Prism)..."
-                className="min-h-[38px] w-full rounded-2xl pl-10 pr-4 text-sm glass-subtle"
-                style={{ color: theme.textPrimary }}
-              />
-            </div>
-
-            <motion.button
-              whileTap={{ scale: 0.95 }}
-              onClick={() => setIsReorderingTabs((v) => !v)}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
-              style={{
-                backgroundColor: isReorderingTabs ? theme.primary : undefined,
-                color: isReorderingTabs ? onPrimary : theme.textPrimary,
-              }}
-              title="Reorder category tabs"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>{isReorderingTabs ? 'Done' : 'Swap Tabs'}</span>
-            </motion.button>
-
-            {isReorderingTabs && (
-              <motion.button
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                whileTap={{ scale: 0.94 }}
-                onClick={() => onUpdateTabOrder(DEFAULT_TAB_IDS.join(','))}
-                className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
-                style={{ color: accentSafe }}
-                title="Reset default tab order"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Reset</span>
-              </motion.button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            {orderedTabIds.map((id, idx) => {
-              const active = activeCat === id;
-              const isDragging = draggedTabId === id;
-              return (
-                <motion.div
-                  key={id}
-                  layout
-                  draggable
-                  onDragStart={() => setDraggedTabId(id)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => handleTabDrop(id)}
-                  onDragEnd={() => setDraggedTabId(null)}
-                  className={`relative flex shrink-0 items-center rounded-xl transition-opacity ${
-                    isDragging ? 'opacity-45' : 'opacity-100'
-                  }`}
-                  style={{
-                    backgroundColor: active
-                      ? theme.primary
-                      : rgba(theme.border, 0.08),
-                    color: active ? onPrimary : theme.textPrimary,
-                  }}
-                >
-                  {isReorderingTabs && idx > 0 && (
-                    <button
-                      onClick={() => moveTab(id, -1)}
-                      aria-label={`Move ${tabMetaMap[id]} left`}
-                      className="flex h-8 w-6 items-center justify-center opacity-80 hover:opacity-100"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-
-                  <button
-                    onClick={() => setActiveCat(id)}
-                    className="min-h-[34px] shrink-0 px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+            {/* Catalog Body */}
+            <div className="p-4 sm:p-5 lg:flex-1 lg:overflow-y-auto">
+              <AnimatePresence mode="wait">
+                {activeCat === 'custom' ? (
+                  <motion.div
+                    key="custom_studio"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    className="space-y-4"
                   >
-                    {tabMetaMap[id]}
-                  </button>
-
-                  {isReorderingTabs && idx < orderedTabIds.length - 1 && (
-                    <button
-                      onClick={() => moveTab(id, 1)}
-                      aria-label={`Move ${tabMetaMap[id]} right`}
-                      className="flex h-8 w-6 items-center justify-center opacity-80 hover:opacity-100"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </motion.div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
-          <AnimatePresence mode="wait">
-            {activeCat === 'custom' ? (
-              <motion.div
-                key="custom_studio"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="space-y-5"
-              >
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <button
-                    onClick={() => setEditingTarget('primary')}
-                    className="rounded-2xl p-4 text-left glass-subtle"
-                    style={{
-                      border: `2px solid ${
-                        editingTarget === 'primary' ? theme.primary : 'transparent'
-                      }`,
-                    }}
-                  >
-                    <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
-                      Primary Accent
-                    </p>
-                    <div className="mt-2 flex items-center gap-2.5">
-                      <span
-                        className="h-8 w-8 rounded-xl border"
-                        style={{ backgroundColor: customPrimary, borderColor: theme.border }}
-                      />
-                      <input
-                        type="text"
-                        value={customPrimary}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setCustomPrimary(v);
-                          if (/^#[0-9a-fA-F]{6}$/.test(v)) {
-                            onUpdateCustomColors(v, customBg);
-                          }
-                        }}
-                        className="w-28 rounded-xl px-2.5 py-1.5 text-sm font-mono glass-subtle"
-                        style={{ color: theme.textPrimary }}
-                      />
-                    </div>
-                  </button>
-
-                  <button
-                    onClick={() => setEditingTarget('background')}
-                    className="rounded-2xl p-4 text-left glass-subtle"
-                    style={{
-                      border: `2px solid ${
-                        editingTarget === 'background' ? theme.primary : 'transparent'
-                      }`,
-                    }}
-                  >
-                    <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
-                      Canvas Background
-                    </p>
-                    <div className="mt-2 flex items-center gap-2.5">
-                      <span
-                        className="h-8 w-8 rounded-xl border"
-                        style={{ backgroundColor: customBg, borderColor: theme.border }}
-                      />
-                      <input
-                        type="text"
-                        value={customBg}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setCustomBg(v);
-                          if (/^#[0-9a-fA-F]{6}$/.test(v)) {
-                            onUpdateCustomColors(customPrimary, v);
-                          }
-                        }}
-                        className="w-28 rounded-xl px-2.5 py-1.5 text-sm font-mono glass-subtle"
-                        style={{ color: theme.textPrimary }}
-                      />
-                    </div>
-                  </button>
-                </div>
-
-                {/* Hue & Brightness Sliders */}
-                <div className="space-y-4 rounded-2xl p-4 glass-subtle">
-                  <div>
-                    <div className="flex justify-between text-xs font-semibold" style={{ color: theme.textPrimary }}>
-                      <span>Hue ({editingTarget === 'primary' ? 'Accent' : 'Background'})</span>
-                      <span className="tabular-nums">{activeHsl.h}°</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={359}
-                      value={activeHsl.h}
-                      onChange={(e) =>
-                        handleSliderChange(Number(e.target.value), activeHsl.l)
-                      }
-                      className="mt-2 w-full accent-current"
-                      style={{ color: theme.primary }}
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs font-semibold" style={{ color: theme.textPrimary }}>
-                      <span>Brightness</span>
-                      <span className="tabular-nums">{activeHsl.l}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={6}
-                      max={96}
-                      value={activeHsl.l}
-                      onChange={(e) =>
-                        handleSliderChange(activeHsl.h, Number(e.target.value))
-                      }
-                      className="mt-2 w-full accent-current"
-                      style={{ color: theme.primary }}
-                    />
-                  </div>
-                </div>
-
-                <div
-                  className="flex items-center justify-between gap-4 rounded-2xl p-5"
-                  style={{
-                    backgroundColor: customPreview.background,
-                    border: `1px solid ${customPreview.border}`,
-                    color: customPreview.textPrimary,
-                  }}
-                >
-                  <div>
-                    <p className="text-sm font-bold">Custom Studio Preview</p>
-                    <p className="text-xs" style={{ color: customPreview.textSecondary }}>
-                      WCAG auto-contrasted surfaces &amp; borders
-                    </p>
-                  </div>
-                  <motion.button
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => {
-                      onUpdateCustomColors(
-                        normalizeHex(customPrimary, '#C32021'),
-                        normalizeHex(customBg, '#EBE4D3')
-                      );
-                      onSelectTheme('custom');
-                    }}
-                    className="rounded-xl px-4 py-2 text-xs font-bold"
-                    style={{
-                      backgroundColor: customPreview.primary,
-                      color: contrastOn(customPreview.primary),
-                    }}
-                  >
-                    Apply Custom Theme
-                  </motion.button>
-                </div>
-              </motion.div>
-            ) : (
-              <motion.div
-                key={activeCat}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="space-y-3"
-              >
-                {activeCat === 'aizens_touch' && (
-                  <p className="px-1 text-xs" style={{ color: theme.textSecondary }}>
-                    Complete non-customizable optical glass packs — each locks in unique sculpted box silhouettes, downloaded open-source textures, custom calendar tiles, and typography.
-                  </p>
-                )}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {filteredThemes.map((t, idx) => {
-                    const selected = prefs.selected_theme === t.id;
-                    const previewing = previewThemeId === t.id;
-                    const locked = Boolean(t.isSupporterOnly && !isSupporter);
-                    const isFav = favorites.has(t.id);
-                    const isPack = t.category === 'aizens_touch';
-                    const packAsset = AIZEN_PACK_ASSETS[t.id];
-
-                    return (
-                      <motion.div
-                        key={t.id}
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: Math.min(idx * 0.014, 0.22) }}
-                        whileHover={{ y: -3, scale: 1.015 }}
-                        whileTap={{ scale: 0.98 }}
-                        onMouseEnter={() => setPreviewThemeId(t.id)}
-                        onFocus={() => setPreviewThemeId(t.id)}
-                        className="relative flex flex-col justify-between overflow-hidden rounded-2xl p-3.5"
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                      <button
+                        onClick={() => setEditingTarget('primary')}
+                        className="rounded-2xl p-4 text-left glass-subtle"
                         style={{
-                          backgroundColor: t.background,
-                          border: `${selected || previewing ? 2.5 : 1}px solid ${
-                            selected
-                              ? t.primary
-                              : previewing
-                              ? rgba(t.primary, 0.65)
-                              : t.border
+                          border: `2px solid ${
+                            editingTarget === 'primary' ? theme.primary : 'transparent'
                           }`,
-                          color: t.textPrimary,
                         }}
                       >
-                        {packAsset?.textureSvg && (
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 opacity-45"
-                            style={{
-                              backgroundImage: `url("${packAsset.textureSvg}")`,
-                              backgroundRepeat: 'repeat',
-                            }}
+                        <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+                          Primary Accent
+                        </p>
+                        <div className="mt-2 flex items-center gap-2.5">
+                          <span
+                            className="h-8 w-8 rounded-xl border"
+                            style={{ backgroundColor: customPrimary, borderColor: theme.border }}
                           />
-                        )}
+                          <input
+                            type="text"
+                            value={customPrimary}
+                            onChange={(e) => {
+                              setCustomPrimary(e.target.value);
+                              setPreviewThemeId('custom');
+                            }}
+                            className="theme-input w-28 rounded-xl px-2.5 py-1.5 text-sm font-mono"
+                            style={{ color: theme.textPrimary }}
+                          />
+                        </div>
+                      </button>
 
-                        <button
-                          onClick={() => handlePickTheme(t)}
-                          className="relative z-10 flex w-full flex-col items-start text-left"
-                        >
-                          <div className="flex w-full items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              {packAsset?.iconSvg && (
-                                <img
-                                  src={packAsset.iconSvg}
-                                  alt=""
-                                  className="h-4 w-4 shrink-0 object-contain"
-                                />
-                              )}
-                              <span
-                                className="truncate text-sm font-bold"
-                                style={{
-                                  fontFamily: t.displayFont
-                                    ? `${t.displayFont}, inherit`
-                                    : undefined,
-                                }}
-                              >
-                                {t.name}
-                              </span>
-                            </div>
-                            {locked && <Lock className="h-3.5 w-3.5 shrink-0 opacity-80" />}
-                          </div>
+                      <button
+                        onClick={() => setEditingTarget('background')}
+                        className="rounded-2xl p-4 text-left glass-subtle"
+                        style={{
+                          border: `2px solid ${
+                            editingTarget === 'background' ? theme.primary : 'transparent'
+                          }`,
+                        }}
+                      >
+                        <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+                          Canvas Background
+                        </p>
+                        <div className="mt-2 flex items-center gap-2.5">
+                          <span
+                            className="h-8 w-8 rounded-xl border"
+                            style={{ backgroundColor: customBg, borderColor: theme.border }}
+                          />
+                          <input
+                            type="text"
+                            value={customBg}
+                            onChange={(e) => {
+                              setCustomBg(e.target.value);
+                              setPreviewThemeId('custom');
+                            }}
+                            className="theme-input w-28 rounded-xl px-2.5 py-1.5 text-sm font-mono"
+                            style={{ color: theme.textPrimary }}
+                          />
+                        </div>
+                      </button>
+                    </div>
 
-                          <div className="mt-2.5 flex w-full items-center justify-between gap-2">
-                            <div
-                              className="flex flex-1 items-center gap-1.5 rounded-xl p-2"
+                    {/* Hue & Brightness Sliders */}
+                    <div className="space-y-4 rounded-2xl p-4 glass-subtle">
+                      <div>
+                        <div className="flex justify-between text-xs font-semibold" style={{ color: theme.textPrimary }}>
+                          <span>Hue ({editingTarget === 'primary' ? 'Accent' : 'Background'})</span>
+                          <span className="tabular-nums">{activeHsl.h}°</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={359}
+                          value={activeHsl.h}
+                          onChange={(e) =>
+                            handleSliderChange(Number(e.target.value), activeHsl.l)
+                          }
+                          className="mt-2 w-full accent-current"
+                          style={{ color: theme.primary }}
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-xs font-semibold" style={{ color: theme.textPrimary }}>
+                          <span>Brightness</span>
+                          <span className="tabular-nums">{activeHsl.l}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={6}
+                          max={96}
+                          value={activeHsl.l}
+                          onChange={(e) =>
+                            handleSliderChange(activeHsl.h, Number(e.target.value))
+                          }
+                          className="mt-2 w-full accent-current"
+                          style={{ color: theme.primary }}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-4 rounded-2xl p-4"
+                      style={{
+                        backgroundColor: customPreview.background,
+                        border: `1px solid ${customPreview.border}`,
+                        color: customPreview.textPrimary,
+                      }}
+                    >
+                      <div>
+                        <p className="text-sm font-bold">Custom Studio</p>
+                        <p className="text-xs" style={{ color: customPreview.textSecondary }}>
+                          WCAG auto-contrasted surfaces &amp; live previewed on left
+                        </p>
+                      </div>
+                      <motion.button
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => handleApplyTheme(customPreview)}
+                        className="rounded-xl px-4 py-2 text-xs font-bold"
+                        style={{
+                          backgroundColor: customPreview.primary,
+                          color: contrastOn(customPreview.primary),
+                        }}
+                      >
+                        Apply Custom Theme
+                      </motion.button>
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key={activeCat}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    className="space-y-3"
+                  >
+                    {activeCat === 'aizens_touch' && (
+                      <p className="px-0.5 text-xs" style={{ color: theme.textSecondary }}>
+                        Click any pack to inspect its full material world in the live preview. Applying remains explicit so browsing never disrupts your workspace.
+                      </p>
+                    )}
+
+                    {filteredThemes.length === 0 ? (
+                      <div className="rounded-2xl p-8 text-center glass-subtle">
+                        <p className="text-sm" style={{ color: theme.textSecondary }}>
+                          No themes match &ldquo;{query}&rdquo;.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {filteredThemes.map((t, idx) => {
+                          const selected = prefs.selected_theme === t.id;
+                          const previewing = previewThemeId === t.id;
+                          const locked = Boolean(t.isSupporterOnly && !isSupporter);
+                          const isFav = favorites.has(t.id);
+                          const isPack = t.category === 'aizens_touch';
+                          const packAsset = AIZEN_PACK_ASSETS[t.id];
+
+                          return (
+                            <motion.div
+                              key={t.id}
+                              initial={{ opacity: 0, y: 8 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ delay: Math.min(idx * 0.012, 0.18) }}
+                              whileHover={{ y: -2, scale: 1.01 }}
+                              whileTap={{ scale: 0.985 }}
+                              className="relative flex flex-col justify-between overflow-hidden rounded-2xl p-3.5"
                               style={{
-                                backgroundColor: t.card,
-                                border: `1px solid ${rgba(t.border, 0.35)}`,
+                                backgroundColor: t.background,
+                                border: `${selected || previewing ? 2 : 1}px solid ${
+                                  previewing
+                                    ? t.primary
+                                    : selected
+                                    ? rgba(t.primary, 0.72)
+                                    : t.border
+                                }`,
+                                color: t.textPrimary,
                               }}
                             >
-                              <span
-                                className="h-4 w-4 rounded-full"
-                                style={{ backgroundColor: t.primary }}
-                              />
-                              <span
-                                className="h-2.5 flex-1 rounded-full"
-                                style={{ backgroundColor: rgba(t.textPrimary, 0.25) }}
-                              />
-                            </div>
-                            {t.badge && (
-                              <span
-                                className="text-[10px] font-bold tracking-wide"
-                                style={{ color: t.textSecondary }}
+                              {packAsset?.textureSvg && (
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-0 opacity-40"
+                                  style={{
+                                    backgroundImage: `url("${packAsset.textureSvg}")`,
+                                    backgroundRepeat: 'repeat',
+                                  }}
+                                />
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setPreviewThemeId(t.id)}
+                                onDoubleClick={() => handleApplyTheme(t)}
+                                className="relative z-10 flex w-full flex-col items-start text-left"
                               >
-                                {t.badge}
-                              </span>
-                            )}
-                          </div>
+                                <div className="flex w-full items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    {packAsset?.iconSvg && (
+                                      <img
+                                        src={packAsset.iconSvg}
+                                        alt=""
+                                        className="h-4 w-4 shrink-0 object-contain"
+                                      />
+                                    )}
+                                    <span
+                                      className="truncate text-sm font-bold"
+                                      style={{
+                                        fontFamily: t.displayFont
+                                          ? `${t.displayFont}, inherit`
+                                          : undefined,
+                                      }}
+                                    >
+                                      {t.name}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {previewing && (
+                                      <Eye className="h-3.5 w-3.5" style={{ color: t.primary }} />
+                                    )}
+                                    {locked && <Lock className="h-3.5 w-3.5 opacity-80" />}
+                                  </div>
+                                </div>
 
-                          {isPack && t.packSummary && (
-                            <p
-                              className="mt-2 line-clamp-2 text-[11px] leading-snug"
-                              style={{ color: t.textSecondary }}
-                            >
-                              {t.packSummary}
-                            </p>
-                          )}
-                        </button>
+                                <div className="mt-2.5 flex w-full items-center justify-between gap-2">
+                                  <div
+                                    className="flex flex-1 items-center gap-1.5 rounded-xl p-2"
+                                    style={{
+                                      backgroundColor: t.card,
+                                      border: `1px solid ${rgba(t.border, 0.35)}`,
+                                    }}
+                                  >
+                                    <span
+                                      className="h-4 w-4 rounded-full"
+                                      style={{ backgroundColor: t.primary }}
+                                    />
+                                    <span
+                                      className="h-2.5 flex-1 rounded-full"
+                                      style={{ backgroundColor: rgba(t.textPrimary, 0.25) }}
+                                    />
+                                  </div>
+                                  {t.badge && (
+                                    <span
+                                      className="text-[10px] font-bold tracking-wide"
+                                      style={{ color: t.textSecondary }}
+                                    >
+                                      {t.badge}
+                                    </span>
+                                  )}
+                                </div>
 
-                        <div className="relative z-10 mt-2.5 flex items-center justify-between">
-                          <span className="text-[11px]" style={{ color: t.textSecondary }}>
-                            {selected
-                              ? isPack
-                                ? 'Complete Pack · Active'
-                                : 'Active'
-                              : isPack
-                              ? 'Complete Pack'
-                              : t.isGlass
-                              ? 'Liquid Glass'
-                              : t.isDark
-                              ? 'Dark'
-                              : 'Light'}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => setPreviewThemeId(t.id)}
-                              aria-label={`Preview ${t.name}`}
-                              title="Load in live preview"
-                              className="flex h-7 w-7 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
-                            >
-                              <Eye
-                                className="h-3.5 w-3.5"
-                                style={{
-                                  color: previewing ? t.primary : t.textSecondary,
-                                }}
-                              />
-                            </button>
-                            <button
-                              onClick={() => onToggleFavorite(t.id)}
-                              aria-label={`Favorite ${t.name}`}
-                              className="flex h-7 w-7 items-center justify-center rounded-lg"
-                            >
-                              <Star
-                                className="h-4 w-4"
-                                fill={isFav ? t.primary : 'none'}
-                                style={{ color: isFav ? t.primary : t.textSecondary }}
-                              />
-                            </button>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                                {isPack && t.packSummary && (
+                                  <p
+                                    className="mt-2 line-clamp-2 text-[11px] leading-snug"
+                                    style={{ color: t.textSecondary }}
+                                  >
+                                    {t.packSummary}
+                                  </p>
+                                )}
+                              </button>
+
+                              <div className="relative z-10 mt-2.5 flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-medium" style={{ color: t.textSecondary }}>
+                                  {selected
+                                    ? 'Active'
+                                    : previewing
+                                    ? 'In Preview'
+                                    : isPack
+                                    ? 'Complete Pack'
+                                    : t.isGlass
+                                    ? 'Liquid Glass'
+                                    : t.isDark
+                                    ? 'Dark'
+                                    : 'Light'}
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {previewing && !selected && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApplyTheme(t)}
+                                      className="inline-flex min-h-[26px] items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold"
+                                      style={{
+                                        backgroundColor: t.primary,
+                                        color: contrastOn(t.primary),
+                                      }}
+                                    >
+                                      {locked ? (
+                                        <>
+                                          <Lock className="h-3 w-3" />
+                                          <span>Unlock</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Check className="h-3 w-3" />
+                                          <span>Apply</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleFavorite(t.id)}
+                                    aria-label={`Favorite ${t.name}`}
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg"
+                                  >
+                                    <Star
+                                      className="h-4 w-4"
+                                      fill={isFav ? t.primary : 'none'}
+                                      style={{ color: isFav ? t.primary : t.textSecondary }}
+                                    />
+                                  </button>
+                                </div>
+                              </div>
+                            </motion.div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
         </div>
 
         {!isSupporter && (
           <div
-            className="flex items-center justify-between gap-3 border-t px-5 py-3"
+            className="flex items-center justify-between gap-3 border-t px-4 py-3 sm:px-5"
             style={{ borderColor: rgba(theme.border, 0.16) }}
           >
             <p className="text-xs" style={{ color: accentSafe }}>
@@ -932,8 +806,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
             <motion.button
               whileTap={{ scale: 0.95 }}
               onClick={onOpenSupporterVault}
-              className="shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-bold"
-              style={{ backgroundColor: theme.primary, color: onPrimary }}
+              className="theme-cta shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-bold"
             >
               Open Vault
             </motion.button>

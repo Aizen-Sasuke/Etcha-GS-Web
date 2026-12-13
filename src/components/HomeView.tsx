@@ -283,8 +283,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </p>
           <button
             onClick={() => onOpenHabitEditor(null)}
-            className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold"
-            style={{ backgroundColor: theme.primary, color: onPrimary }}
+            className="theme-cta mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold"
           >
             <Plus className="h-4 w-4" />
             Create First Habit
@@ -467,11 +466,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
             whileHover={{ scale: 1.04, y: -1 }}
             whileTap={{ scale: 0.92 }}
             onClick={() => onQuickCheckIn(current, null)}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold whitespace-nowrap shadow-sm"
-            style={{
-              backgroundColor: habitAccent,
-              color: contrastOn(habitAccent),
-            }}
+            className="theme-cta flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold whitespace-nowrap shadow-sm"
+            style={
+              current.accentColor
+                ? {
+                    backgroundColor: habitAccent,
+                    backgroundImage: 'none',
+                    color: contrastOn(habitAccent),
+                  }
+                : undefined
+            }
           >
             <span>+1 Check-In</span>
           </motion.button>
@@ -542,7 +546,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 key={t.id}
                 whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.96 }}
-                className="group relative flex shrink-0 items-center rounded-2xl"
+                className="theme-chip group relative flex shrink-0 items-center rounded-2xl"
                 style={{
                   backgroundColor: selected
                     ? tAccent
@@ -674,10 +678,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <motion.div
                     initial={false}
                     animate={{ width: `${currentMetrics.strengthScore}%` }}
-                    className="h-full rounded-full"
-                    style={{
-                      backgroundColor: habitAccent,
-                    }}
+                    className="theme-progress-fill h-full rounded-full"
+                    style={
+                      current.accentColor
+                        ? {
+                            backgroundColor: habitAccent,
+                            backgroundImage: 'none',
+                          }
+                        : undefined
+                    }
                   />
                 </div>
               </div>
@@ -717,7 +726,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       whileHover={{ scale: 1.05, y: -1 }}
                       whileTap={{ scale: 0.9 }}
                       onClick={() => onSelectMoodToday(m.emoji)}
-                      className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium"
+                      className="theme-chip flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium"
                       style={{
                         backgroundColor: selected
                           ? rgba(habitAccent, 0.18)
@@ -742,11 +751,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 whileHover={{ scale: 1.02, y: -1 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={() => onQuickCheckIn(current, null)}
-                className="col-span-2 flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm"
-                style={{
-                  backgroundColor: habitAccent,
-                  color: contrastOn(habitAccent),
-                }}
+                className="theme-cta col-span-2 flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm"
+                style={
+                  current.accentColor
+                    ? {
+                        backgroundColor: habitAccent,
+                        backgroundImage: 'none',
+                        color: contrastOn(habitAccent),
+                      }
+                    : undefined
+                }
               >
                 <span>
                   {current.type === 'bad'

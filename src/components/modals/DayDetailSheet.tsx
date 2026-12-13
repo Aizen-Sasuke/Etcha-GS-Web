@@ -164,7 +164,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
                 <button
                   key={m.emoji}
                   onClick={() => setMood((prev) => (prev === m.emoji ? null : m.emoji))}
-                  className="flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+                  className="theme-chip flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
                   style={{
                     backgroundColor: active
                       ? rgba(tAccent, 0.2)
@@ -191,7 +191,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="How did this session feel?"
-            className="w-full rounded-2xl p-3 text-sm glass-subtle"
+            className="theme-input w-full rounded-2xl p-3 text-sm"
             style={{ color: theme.textPrimary }}
           />
         </div>
@@ -223,8 +223,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
             </button>
             <button
               onClick={handleSave}
-              className="min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
-              style={{ backgroundColor: theme.primary, color: onPrimary }}
+              className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
             >
               Save Log
             </button>

@@ -119,8 +119,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           whileHover={{ scale: 1.03, y: -1 }}
           whileTap={{ scale: 0.94 }}
           onClick={onOpenAddPastLog}
-          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold shadow-sm"
-          style={{ backgroundColor: theme.primary, color: onPrimary }}
+          className="theme-cta inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold shadow-sm"
         >
           <Plus className="h-4 w-4" />
           <span>Add Past Log</span>
@@ -140,7 +139,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search notes, YYYY-MM-DD, or habit..."
-              className="min-h-[42px] w-full rounded-2xl pl-10 pr-4 text-sm glass-subtle"
+              className="theme-input min-h-[42px] w-full rounded-2xl pl-10 pr-4 text-sm"
               style={{ color: theme.textPrimary }}
             />
           </div>
@@ -149,7 +148,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             value={habitFilter}
             onChange={(e) => setHabitFilter(e.target.value)}
             aria-label="Filter by habit"
-            className="min-h-[42px] w-full rounded-2xl px-3.5 text-xs font-semibold glass-subtle"
+            className="theme-input min-h-[42px] w-full rounded-2xl px-3.5 text-xs font-semibold"
             style={{ color: theme.textPrimary }}
           >
             <option value="all">All Habits</option>
@@ -199,7 +198,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.92 }}
               onClick={() => setNotesOnly((v) => !v)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+              className="theme-chip inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
               style={{
                 backgroundColor: notesOnly
                   ? rgba(theme.primary, 0.18)
@@ -225,7 +224,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     setMoodFilter((prev) => (prev === m.emoji ? null : m.emoji))
                   }
                   title={m.label}
-                  className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl px-2 text-sm"
+                  className="theme-chip flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl px-2 text-sm"
                   style={{
                     backgroundColor: active
                       ? rgba(theme.primary, 0.2)

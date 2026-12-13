@@ -25,7 +25,7 @@ import {
   PreferencesMap,
 } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
-import { contrastOn, rgba } from '../theme/contrast';
+import { rgba } from '../theme/contrast';
 import {
   BUILT_IN_THEMES,
   CELL_SHAPE_OPTIONS,
@@ -251,7 +251,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() =>
                     onUpdatePref('calendar_cell_shape', opt.id as CellShape)
                   }
-                  className="min-h-[38px] shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  className="theme-chip min-h-[38px] shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
                   style={{
                     backgroundColor: active ? theme.primary : rgba(theme.border, 0.08),
                     color: active ? onPrimary : theme.textPrimary,
@@ -291,7 +291,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() =>
                     onUpdatePref('checkmark_style', opt.id as CheckmarkStyle)
                   }
-                  className="min-h-[38px] shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  className="theme-chip min-h-[38px] shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
                   style={{
                     backgroundColor: active ? theme.primary : rgba(theme.border, 0.08),
                     color: active ? onPrimary : theme.textPrimary,
@@ -456,7 +456,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             value={rolloverHour}
             onChange={(e) => onUpdatePref('day_rollover_hour', e.target.value)}
             aria-label="Day Rollover Hour"
-            className="min-h-[38px] rounded-xl px-3 text-xs font-semibold glass-subtle"
+            className="theme-input min-h-[38px] rounded-xl px-3 text-xs font-semibold"
             style={{ color: theme.textPrimary }}
           >
             <option value="0">12:00 AM (Midnight)</option>
@@ -511,7 +511,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               value={prefs.reminder_time || '21:00'}
               onChange={(e) => onUpdatePref('reminder_time', e.target.value)}
               aria-label="Global reminder time"
-              className="min-h-[36px] rounded-xl px-2.5 text-xs font-semibold glass-subtle"
+              className="theme-input min-h-[36px] rounded-xl px-2.5 text-xs font-semibold"
               style={{ color: theme.textPrimary }}
             />
             <TogglePill
@@ -612,8 +612,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {!isInstalled && isInstallable && (
             <button
               onClick={() => void install()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
-              style={{ backgroundColor: theme.primary, color: contrastOn(theme.primary) }}
+              className="theme-cta inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Install Etcha PWA</span>

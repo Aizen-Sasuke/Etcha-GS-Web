@@ -16,7 +16,7 @@ export interface MotionSpringConfig {
   mass: number;
 }
 
-interface ThemeContextValue {
+export interface ThemeContextValue {
   theme: ThemeDefinition;
   fontCss: string;
   glassMode: 'optical' | 'blur';
@@ -42,6 +42,178 @@ export const useTheme = () => {
   return ctx;
 };
 
+export function normalizeRefreshRate(rate?: string): AnimationRefreshRate {
+  return rate === '60' || rate === '100' || rate === '120' ? rate : '120';
+}
+
+export function getFrameIntervalMs(hz: AnimationRefreshRate): number {
+  if (hz === '60') return 1000 / 60;
+  if (hz === '100') return 1000 / 100;
+  return 1000 / 120;
+}
+
+export function getSpringConfig(hz: AnimationRefreshRate): MotionSpringConfig {
+  if (hz === '60') {
+    return { type: 'spring', stiffness: 320, damping: 26, mass: 0.9 };
+  }
+  if (hz === '100') {
+    return { type: 'spring', stiffness: 400, damping: 28, mass: 0.8 };
+  }
+  return { type: 'spring', stiffness: 490, damping: 30, mass: 0.72 };
+}
+
+export function isChromiumEngine(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    Boolean((window as unknown as { chrome?: unknown }).chrome) &&
+    !/Firefox|FxiOS/i.test(navigator.userAgent)
+  );
+}
+
+export function computeThemeStyleBundle(
+  theme: ThemeDefinition,
+  fontKey: FontKey,
+  glassRenderMode: GlassRenderMode,
+  refreshRate: AnimationRefreshRate
+) {
+  const isLockedPack = theme.category === 'aizens_touch';
+  const fontCss =
+    isLockedPack && theme.packFontCss
+      ? theme.packFontCss
+      : FONT_DEFINITIONS.find((f) => f.id === fontKey)?.cssFamily ??
+        FONT_DEFINITIONS[0].cssFamily;
+
+  const effectiveGlassMode: 'optical' | 'blur' =
+    glassRenderMode === 'optical'
+      ? 'optical'
+      : glassRenderMode === 'blur'
+      ? 'blur'
+      : theme.category === 'aizens_touch'
+      ? 'optical'
+      : 'blur';
+
+  const onPrimary = contrastOn(theme.primary);
+  const accentSafe = accentOnSurface(theme.primary, theme.card, theme.textPrimary, 4.5);
+  const accentOnBg = accentOnSurface(
+    theme.primary,
+    theme.background,
+    theme.textPrimary,
+    4.5
+  );
+  const ambient = resolveAmbientColors(theme);
+
+  const isOptical = effectiveGlassMode === 'optical';
+  const cardAlpha = isOptical
+    ? theme.category === 'aizens_touch'
+      ? theme.alpha ?? (theme.isDark ? 0.34 : 0.48)
+      : theme.isDark
+      ? 0.42
+      : 0.52
+    : theme.isGlass
+    ? Math.max(0.56, theme.alpha ?? 0.62)
+    : 0.84;
+
+  const elevatedAlpha = isOptical
+    ? Math.min(0.68, cardAlpha + 0.12)
+    : theme.isGlass
+    ? Math.min(0.84, (theme.alpha ?? 0.62) + 0.16)
+    : 0.92;
+
+  const dockAlpha = isOptical
+    ? theme.isDark
+      ? 0.54
+      : 0.66
+    : theme.isGlass
+    ? 0.72
+    : 0.86;
+  const modalAlpha = isOptical
+    ? theme.isDark
+      ? 0.76
+      : 0.84
+    : theme.isGlass
+    ? 0.86
+    : 0.94;
+
+  const elevatedBase = theme.isDark
+    ? mixColors(theme.card, '#FFFFFF', 0.07)
+    : mixColors(theme.card, '#FFFFFF', 0.35);
+
+  const glassCardBg = rgba(theme.card, cardAlpha);
+  const glassElevatedBg = rgba(elevatedBase, elevatedAlpha);
+  const glassSubtleBg = theme.isDark
+    ? rgba('#FFFFFF', isOptical ? 0.055 : 0.06)
+    : rgba(theme.border, isOptical ? 0.065 : 0.075);
+  const glassDockBg = rgba(
+    theme.isDark ? theme.card : theme.background,
+    dockAlpha
+  );
+  const glassModalBg = rgba(
+    theme.isDark ? theme.card : theme.background,
+    modalAlpha
+  );
+
+  const specularTopEdge = theme.isDark
+    ? rgba('#FFFFFF', isOptical ? 0.54 : theme.isGlass ? 0.36 : 0.18)
+    : rgba('#FFFFFF', isOptical ? 0.94 : theme.isGlass ? 0.85 : 0.68);
+  const specularBottomEdge = theme.isDark
+    ? rgba(theme.border, isOptical ? 0.52 : 0.45)
+    : rgba(theme.border, 0.22);
+
+  const rimBorder = rgba(theme.border, isOptical ? 0.44 : theme.isGlass ? 0.38 : 0.24);
+  const glassSheen = theme.isDark
+    ? rgba('#FFFFFF', isOptical ? 0.13 : theme.isGlass ? 0.09 : 0.05)
+    : rgba('#FFFFFF', isOptical ? 0.45 : theme.isGlass ? 0.35 : 0.22);
+
+  const displayFontCss = theme.displayFont
+    ? `${theme.displayFont}, ${fontCss}`
+    : fontCss;
+
+  const motionDuration =
+    refreshRate === '120' ? '160ms' : refreshRate === '100' ? '190ms' : '240ms';
+  const ambientPulseDuration =
+    refreshRate === '120' ? '14s' : refreshRate === '100' ? '18s' : '22s';
+
+  const cssVars: Record<string, string> = {
+    '--motion-duration': motionDuration,
+    '--ambient-drift-duration': ambientPulseDuration,
+    '--bg': theme.background,
+    '--card': theme.card,
+    '--primary': theme.primary,
+    '--border': theme.border,
+    '--text-primary': theme.textPrimary,
+    '--text-secondary': theme.textSecondary,
+    '--on-primary': onPrimary,
+    '--accent-safe': accentSafe,
+    '--accent-on-bg': accentOnBg,
+    '--ambient-start': ambient.ambientStart,
+    '--ambient-end': ambient.ambientEnd,
+    '--ambient-highlight': ambient.ambientHighlight,
+    '--ambient-tertiary': ambient.ambientTertiary,
+    '--glass-card-bg': glassCardBg,
+    '--glass-elevated-bg': glassElevatedBg,
+    '--glass-subtle-bg': glassSubtleBg,
+    '--glass-dock-bg': glassDockBg,
+    '--glass-modal-bg': glassModalBg,
+    '--specular-top': specularTopEdge,
+    '--specular-bottom': specularBottomEdge,
+    '--rim-border': rimBorder,
+    '--glass-sheen': glassSheen,
+    '--font-family': fontCss,
+    '--display-font': displayFontCss,
+  };
+
+  return {
+    isLockedPack,
+    fontCss,
+    effectiveGlassMode,
+    onPrimary,
+    accentSafe,
+    accentOnBg,
+    ambient,
+    cssVars,
+  };
+}
+
 interface ThemeProviderProps {
   themeId: string;
   customPrimary: string;
@@ -66,116 +238,14 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     [themeId, customPrimary, customBackground]
   );
 
-  const normalizedHz: AnimationRefreshRate =
-    refreshRate === '60' || refreshRate === '100' || refreshRate === '120'
-      ? refreshRate
-      : '120';
+  const normalizedHz = normalizeRefreshRate(refreshRate);
+  const frameIntervalMs = useMemo(() => getFrameIntervalMs(normalizedHz), [normalizedHz]);
+  const springConfig = useMemo(() => getSpringConfig(normalizedHz), [normalizedHz]);
 
-  const frameIntervalMs = useMemo(() => {
-    if (normalizedHz === '60') return 1000 / 60;
-    if (normalizedHz === '100') return 1000 / 100;
-    return 1000 / 120;
-  }, [normalizedHz]);
-
-  const springConfig = useMemo<MotionSpringConfig>(() => {
-    if (normalizedHz === '60') {
-      return { type: 'spring', stiffness: 320, damping: 26, mass: 0.9 };
-    }
-    if (normalizedHz === '100') {
-      return { type: 'spring', stiffness: 400, damping: 28, mass: 0.8 };
-    }
-    return { type: 'spring', stiffness: 490, damping: 30, mass: 0.72 };
-  }, [normalizedHz]);
-
-  const isLockedPack = theme.category === 'aizens_touch';
-
-  const fontCss = useMemo(() => {
-    if (isLockedPack && theme.packFontCss) {
-      return theme.packFontCss;
-    }
-    return (
-      FONT_DEFINITIONS.find((f) => f.id === fontKey)?.cssFamily ??
-      FONT_DEFINITIONS[0].cssFamily
-    );
-  }, [fontKey, isLockedPack, theme.packFontCss]);
-
-  const effectiveGlassMode: 'optical' | 'blur' = useMemo(() => {
-    if (glassRenderMode === 'optical') return 'optical';
-    if (glassRenderMode === 'blur') return 'blur';
-    return theme.category === 'aizens_touch' ? 'optical' : 'blur';
-  }, [glassRenderMode, theme.category]);
-
-  const computed = useMemo(() => {
-    const onPrimary = contrastOn(theme.primary);
-    const accentSafe = accentOnSurface(theme.primary, theme.card, theme.textPrimary, 4.5);
-    const accentOnBg = accentOnSurface(theme.primary, theme.background, theme.textPrimary, 4.5);
-    const ambient = resolveAmbientColors(theme);
-
-    const isOptical = effectiveGlassMode === 'optical';
-    const cardAlpha = isOptical
-      ? theme.category === 'aizens_touch'
-        ? theme.alpha ?? (theme.isDark ? 0.34 : 0.48)
-        : theme.isDark
-        ? 0.42
-        : 0.52
-      : theme.isGlass
-      ? Math.max(0.56, theme.alpha ?? 0.62)
-      : 0.84;
-
-    const elevatedAlpha = isOptical
-      ? Math.min(0.68, cardAlpha + 0.12)
-      : theme.isGlass
-      ? Math.min(0.84, (theme.alpha ?? 0.62) + 0.16)
-      : 0.92;
-
-    const dockAlpha = isOptical ? (theme.isDark ? 0.56 : 0.66) : theme.isGlass ? 0.72 : 0.86;
-    const modalAlpha = isOptical ? (theme.isDark ? 0.78 : 0.84) : theme.isGlass ? 0.86 : 0.94;
-
-    const elevatedBase = theme.isDark
-      ? mixColors(theme.card, '#FFFFFF', 0.07)
-      : mixColors(theme.card, '#FFFFFF', 0.35);
-
-    const glassCardBg = rgba(theme.card, cardAlpha);
-    const glassElevatedBg = rgba(elevatedBase, elevatedAlpha);
-    const glassSubtleBg = theme.isDark
-      ? rgba('#FFFFFF', isOptical ? 0.055 : 0.06)
-      : rgba(theme.border, isOptical ? 0.065 : 0.075);
-    const glassDockBg = rgba(theme.isDark ? theme.card : theme.background, dockAlpha);
-    const glassModalBg = rgba(theme.isDark ? theme.card : theme.background, modalAlpha);
-
-    const specularTopEdge = theme.isDark
-      ? rgba('#FFFFFF', isOptical ? 0.48 : theme.isGlass ? 0.34 : 0.18)
-      : rgba('#FFFFFF', isOptical ? 0.92 : theme.isGlass ? 0.85 : 0.68);
-    const specularBottomEdge = theme.isDark
-      ? rgba(theme.border, isOptical ? 0.5 : 0.45)
-      : rgba(theme.border, 0.2);
-
-    const rimBorder = rgba(theme.border, isOptical ? 0.42 : theme.isGlass ? 0.38 : 0.24);
-    const glassSheen = theme.isDark
-      ? rgba('#FFFFFF', isOptical ? 0.12 : theme.isGlass ? 0.09 : 0.05)
-      : rgba('#FFFFFF', isOptical ? 0.42 : theme.isGlass ? 0.35 : 0.22);
-
-    const displayFontCss = theme.displayFont
-      ? `${theme.displayFont}, ${fontCss}`
-      : fontCss;
-
-    return {
-      onPrimary,
-      accentSafe,
-      accentOnBg,
-      ambient,
-      glassCardBg,
-      glassElevatedBg,
-      glassSubtleBg,
-      glassDockBg,
-      glassModalBg,
-      specularTopEdge,
-      specularBottomEdge,
-      rimBorder,
-      glassSheen,
-      displayFontCss,
-    };
-  }, [theme, effectiveGlassMode, fontCss]);
+  const computed = useMemo(
+    () => computeThemeStyleBundle(theme, fontKey, glassRenderMode, normalizedHz),
+    [theme, fontKey, glassRenderMode, normalizedHz]
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -185,68 +255,75 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       root.classList.remove('dark');
     }
 
-    const isChromium =
-      typeof window !== 'undefined' &&
-      Boolean((window as unknown as { chrome?: unknown }).chrome) &&
-      !/Firefox|FxiOS/i.test(navigator.userAgent);
-
-    root.dataset.glassMode = effectiveGlassMode;
+    root.dataset.glassMode = computed.effectiveGlassMode;
     root.dataset.glassMaterial = theme.materialVariant ?? 'none';
     root.dataset.aizenStyle =
       theme.category === 'aizens_touch' ? theme.id : 'standard';
-    root.dataset.refraction = isChromium ? 'true' : 'false';
+    root.dataset.refraction = isChromiumEngine() ? 'true' : 'false';
     root.dataset.refreshHz = normalizedHz;
     root.style.setProperty('--storm-flash', '0');
 
-    const motionDuration =
-      normalizedHz === '120' ? '160ms' : normalizedHz === '100' ? '190ms' : '240ms';
-    const ambientPulseDuration =
-      normalizedHz === '120' ? '14s' : normalizedHz === '100' ? '18s' : '22s';
-    root.style.setProperty('--motion-duration', motionDuration);
-    root.style.setProperty('--ambient-drift-duration', ambientPulseDuration);
-
-    root.style.setProperty('--bg', theme.background);
-    root.style.setProperty('--card', theme.card);
-    root.style.setProperty('--primary', theme.primary);
-    root.style.setProperty('--border', theme.border);
-    root.style.setProperty('--text-primary', theme.textPrimary);
-    root.style.setProperty('--text-secondary', theme.textSecondary);
-    root.style.setProperty('--on-primary', computed.onPrimary);
-    root.style.setProperty('--accent-safe', computed.accentSafe);
-    root.style.setProperty('--accent-on-bg', computed.accentOnBg);
-
-    root.style.setProperty('--ambient-start', computed.ambient.ambientStart);
-    root.style.setProperty('--ambient-end', computed.ambient.ambientEnd);
-    root.style.setProperty('--ambient-highlight', computed.ambient.ambientHighlight);
-    root.style.setProperty('--ambient-tertiary', computed.ambient.ambientTertiary);
-
-    root.style.setProperty('--glass-card-bg', computed.glassCardBg);
-    root.style.setProperty('--glass-elevated-bg', computed.glassElevatedBg);
-    root.style.setProperty('--glass-subtle-bg', computed.glassSubtleBg);
-    root.style.setProperty('--glass-dock-bg', computed.glassDockBg);
-    root.style.setProperty('--glass-modal-bg', computed.glassModalBg);
-
-    root.style.setProperty('--specular-top', computed.specularTopEdge);
-    root.style.setProperty('--specular-bottom', computed.specularBottomEdge);
-    root.style.setProperty('--rim-border', computed.rimBorder);
-    root.style.setProperty('--glass-sheen', computed.glassSheen);
-    root.style.setProperty('--font-family', fontCss);
-    root.style.setProperty('--display-font', computed.displayFontCss);
+    for (const [k, v] of Object.entries(computed.cssVars)) {
+      root.style.setProperty(k, v);
+    }
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', theme.background);
     }
-  }, [theme, fontCss, effectiveGlassMode, normalizedHz, computed]);
+  }, [theme, normalizedHz, computed]);
+
+  // Pointer-reactive Fresnel catchlights (--pointer-x / --pointer-y) gated to refresh cadence
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const root = document.documentElement;
+    root.style.setProperty('--pointer-x', '50%');
+    root.style.setProperty('--pointer-y', '28%');
+
+    let rafId = 0;
+    let lastEmit = 0;
+    let latestX = 0.5;
+    let latestY = 0.28;
+
+    const flush = (now: number) => {
+      rafId = 0;
+      if (lastEmit !== 0 && now - lastEmit < frameIntervalMs * 0.85) {
+        rafId = requestAnimationFrame(flush);
+        return;
+      }
+      lastEmit = now;
+      root.style.setProperty('--pointer-x', `${(latestX * 100).toFixed(1)}%`);
+      root.style.setProperty('--pointer-y', `${(latestY * 100).toFixed(1)}%`);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
+      latestX = Math.max(0, Math.min(1, e.clientX / window.innerWidth));
+      latestY = Math.max(0, Math.min(1, e.clientY / window.innerHeight));
+      if (!rafId) {
+        rafId = requestAnimationFrame(flush);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [frameIntervalMs]);
 
   const value: ThemeContextValue = {
     theme,
-    fontCss,
-    glassMode: effectiveGlassMode,
+    fontCss: computed.fontCss,
+    glassMode: computed.effectiveGlassMode,
     refreshRate: normalizedHz,
     frameIntervalMs,
     springConfig,
-    isLockedPack,
+    isLockedPack: computed.isLockedPack,
     onPrimary: computed.onPrimary,
     accentSafe: computed.accentSafe,
     accentOnBg: computed.accentOnBg,
@@ -262,6 +339,77 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       <MotionConfig reducedMotion="user" transition={springConfig}>
         {children}
       </MotionConfig>
+    </ThemeContext.Provider>
+  );
+};
+
+interface PreviewThemeProviderProps {
+  theme: ThemeDefinition;
+  fontKey: FontKey;
+  glassRenderMode: GlassRenderMode;
+  refreshRate: AnimationRefreshRate;
+  className?: string;
+  children: React.ReactNode;
+}
+
+/**
+ * Isolated theme context + CSS custom-property scope used inside Theme Studio's
+ * live preview stage so previewing any theme never mutates the live application.
+ */
+export const PreviewThemeProvider: React.FC<PreviewThemeProviderProps> = ({
+  theme,
+  fontKey,
+  glassRenderMode,
+  refreshRate,
+  className = '',
+  children,
+}) => {
+  const normalizedHz = normalizeRefreshRate(refreshRate);
+  const frameIntervalMs = useMemo(() => getFrameIntervalMs(normalizedHz), [normalizedHz]);
+  const springConfig = useMemo(() => getSpringConfig(normalizedHz), [normalizedHz]);
+
+  const computed = useMemo(
+    () => computeThemeStyleBundle(theme, fontKey, glassRenderMode, normalizedHz),
+    [theme, fontKey, glassRenderMode, normalizedHz]
+  );
+
+  const value: ThemeContextValue = {
+    theme,
+    fontCss: computed.fontCss,
+    glassMode: computed.effectiveGlassMode,
+    refreshRate: normalizedHz,
+    frameIntervalMs,
+    springConfig,
+    isLockedPack: computed.isLockedPack,
+    onPrimary: computed.onPrimary,
+    accentSafe: computed.accentSafe,
+    accentOnBg: computed.accentOnBg,
+    ambientStart: computed.ambient.ambientStart,
+    ambientEnd: computed.ambient.ambientEnd,
+    ambientHighlight: computed.ambient.ambientHighlight,
+    ambientTertiary: computed.ambient.ambientTertiary,
+    surfaceTint: (hex: string, a = 0.14) => rgba(hex, a),
+  };
+
+  return (
+    <ThemeContext.Provider value={value}>
+      <div
+        data-theme-scope="preview"
+        data-glass-mode={computed.effectiveGlassMode}
+        data-glass-material={theme.materialVariant ?? 'none'}
+        data-aizen-style={theme.category === 'aizens_touch' ? theme.id : 'standard'}
+        data-refraction={isChromiumEngine() ? 'true' : 'false'}
+        data-refresh-hz={normalizedHz}
+        className={className}
+        style={{
+          ...(computed.cssVars as React.CSSProperties),
+          backgroundColor: theme.background,
+          color: theme.textPrimary,
+          fontFamily: computed.fontCss,
+        }}
+      >
+        {children}
+      </div>
     </ThemeContext.Provider>
   );
 };

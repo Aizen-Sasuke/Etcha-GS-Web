@@ -242,7 +242,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               whileHover={{ y: -2 }}
               whileTap={{ scale: 0.95 }}
               onClick={() => onSelectTracker(t.id)}
-              className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+              className="theme-chip flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap"
               style={{
                 backgroundColor: selected
                   ? tAccent
@@ -328,10 +328,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${monthConsistency.pct}%` }}
-                  className="h-full rounded-full"
-                  style={{
-                    backgroundColor: habitAccent,
-                  }}
+                  className="theme-progress-fill h-full rounded-full"
+                  style={
+                    current.accentColor
+                      ? {
+                          backgroundColor: habitAccent,
+                          backgroundImage: 'none',
+                        }
+                      : undefined
+                  }
                 />
               </div>
             </div>
@@ -402,14 +407,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           initial={{ scaleY: 0, opacity: 0.35 }}
                           animate={{ scaleY: 1, opacity: 1 }}
                           transition={{ delay: idx * 0.025 }}
-                          className="w-full rounded-t-lg"
+                          className={`w-full rounded-t-lg ${
+                            m.count > 0 && !current.accentColor ? 'theme-chart-bar' : ''
+                          }`}
                           style={{
                             transformOrigin: 'bottom',
                             height: `${m.count > 0 ? hPct : 5}%`,
-                            backgroundColor:
-                              m.count > 0
-                                ? habitAccent
-                                : rgba(theme.border, 0.14),
+                            ...(m.count > 0 && !current.accentColor
+                              ? {}
+                              : {
+                                  backgroundColor:
+                                    m.count > 0
+                                      ? habitAccent
+                                      : rgba(theme.border, 0.14),
+                                }),
                           }}
                         />
                       </div>
@@ -454,12 +465,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           initial={{ scaleY: 0, opacity: 0.35 }}
                           animate={{ scaleY: 1, opacity: 1 }}
                           transition={{ delay: idx * 0.03 }}
-                          className="w-full rounded-t-xl"
+                          className={`w-full rounded-t-xl ${
+                            val > 0 && !current.accentColor ? 'theme-chart-bar' : ''
+                          }`}
                           style={{
                             transformOrigin: 'bottom',
                             height: `${val > 0 ? hPct : 5}%`,
-                            backgroundColor:
-                              val > 0 ? habitAccent : rgba(theme.border, 0.14),
+                            ...(val > 0 && !current.accentColor
+                              ? {}
+                              : {
+                                  backgroundColor:
+                                    val > 0 ? habitAccent : rgba(theme.border, 0.14),
+                                }),
                           }}
                         />
                       </div>

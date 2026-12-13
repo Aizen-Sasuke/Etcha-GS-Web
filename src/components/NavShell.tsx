@@ -170,11 +170,7 @@ export const NavShell: React.FC<NavShellProps> = ({
             whileHover={{ scale: 1.03, y: -1 }}
             whileTap={{ scale: 0.95 }}
             onClick={onNewHabit}
-            className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-semibold shadow-md"
-            style={{
-              backgroundColor: theme.primary,
-              color: onPrimary,
-            }}
+            className="theme-cta flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-semibold shadow-md"
             title="New Habit"
           >
             <Plus className="h-5 w-5 shrink-0" />
@@ -225,11 +221,7 @@ export const NavShell: React.FC<NavShellProps> = ({
             whileTap={{ scale: 0.9 }}
             onClick={onNewHabit}
             aria-label="Create new habit"
-            className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-xl"
-            style={{
-              backgroundColor: theme.primary,
-              color: onPrimary,
-            }}
+            className="theme-cta pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-xl"
           >
             <Plus className="h-5 w-5" />
           </motion.button>
@@ -290,8 +282,7 @@ export const NavShell: React.FC<NavShellProps> = ({
             </p>
             <button
               onClick={() => setShowIOSGuide(false)}
-              className="mt-5 w-full rounded-2xl py-2.5 text-sm font-semibold"
-              style={{ backgroundColor: theme.primary, color: onPrimary }}
+              className="theme-cta mt-5 w-full rounded-2xl py-2.5 text-sm font-semibold"
             >
               Got it
             </button>

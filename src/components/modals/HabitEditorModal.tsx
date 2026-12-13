@@ -161,7 +161,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 onChange={(e) => setIcon(e.target.value)}
                 maxLength={4}
                 aria-label="Emoji icon"
-                className="h-11 w-14 rounded-2xl text-center text-xl glass-subtle"
+                className="theme-input h-11 w-14 rounded-2xl text-center text-xl"
                 style={{ color: theme.textPrimary }}
               />
               <input
@@ -170,7 +170,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Morning Walk, Read 20 pages..."
-                className="h-11 flex-1 rounded-2xl px-4 text-sm font-medium glass-subtle"
+                className="theme-input h-11 flex-1 rounded-2xl px-4 text-sm font-medium"
                 style={{ color: theme.textPrimary }}
               />
             </div>
@@ -214,7 +214,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                   type="button"
                   key={opt.id}
                   onClick={() => setType(opt.id)}
-                  className="min-h-[40px] rounded-xl text-xs font-semibold"
+                  className="theme-chip min-h-[40px] rounded-xl text-xs font-semibold"
                   style={{
                     backgroundColor:
                       type === opt.id ? theme.primary : rgba(theme.border, 0.08),
@@ -245,7 +245,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                   type="button"
                   key={f.id}
                   onClick={() => setFrequencyType(f.id)}
-                  className="min-h-[38px] rounded-xl px-2 text-xs font-semibold"
+                  className="theme-chip min-h-[38px] rounded-xl px-2 text-xs font-semibold"
                   style={{
                     backgroundColor:
                       frequencyType === f.id
@@ -344,7 +344,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               <select
                 value={timeOfDay}
                 onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}
-                className="h-12 w-full rounded-2xl px-3 text-sm font-medium glass-subtle"
+                className="theme-input h-12 w-full rounded-2xl px-3 text-sm font-medium"
                 style={{ color: theme.textPrimary }}
               >
                 <option value="anytime">Anytime</option>
@@ -409,7 +409,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 type="date"
                 value={pausedUntilDate}
                 onChange={(e) => setPausedUntilDate(e.target.value)}
-                className="h-10 w-full rounded-xl px-3 text-xs font-medium glass-subtle"
+                className="theme-input h-10 w-full rounded-xl px-3 text-xs font-medium"
                 style={{ color: theme.textPrimary }}
               />
             </div>
@@ -430,7 +430,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 type="time"
                 value={reminderTime}
                 onChange={(e) => setReminderTime(e.target.value)}
-                className="rounded-xl px-2 py-1 text-xs glass-elevated"
+                className="theme-input rounded-xl px-2 py-1 text-xs"
                 style={{ color: theme.textPrimary }}
               />
               <input
@@ -496,8 +496,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
           </button>
           <button
             type="submit"
-            className="min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
-            style={{ backgroundColor: theme.primary, color: onPrimary }}
+            className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
           >
             {isNew ? 'Create Habit' : 'Save Changes'}
           </button>
