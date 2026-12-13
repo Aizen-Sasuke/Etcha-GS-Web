@@ -67,6 +67,247 @@ const DEFAULT_TAB_IDS: StudioTabId[] = [
   'vip',
 ];
 
+function renderAizenMaterialSpecimen(t: ThemeDefinition) {
+  switch (t.id) {
+    case 'frost_x_glass':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            clipPath:
+              'polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px)',
+            background:
+              'linear-gradient(135deg, rgba(186,230,253,0.28) 0%, rgba(10,28,48,0.88) 52%, rgba(56,189,248,0.3) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.85)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0"
+            style={{
+              clipPath: 'polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%)',
+              background: 'linear-gradient(135deg, #f0f9ff 0%, #38bdf8 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-3/4 rounded-sm bg-sky-100/75" />
+            <span className="h-1 w-1/2 rounded-sm bg-sky-300/45" />
+          </div>
+          <span className="h-3.5 w-3.5 rotate-45 border border-sky-200/70 bg-sky-400/30" />
+        </div>
+      );
+    case 'summer_melt':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between px-2.5 py-2"
+          style={{
+            borderRadius: '14px 18px 22px 16px / 12px 14px 18px 14px',
+            background:
+              'linear-gradient(160deg, rgba(255,251,235,0.85) 0%, rgba(253,224,71,0.52) 55%, rgba(245,158,11,0.45) 100%)',
+            border: '1px solid rgba(217, 119, 6, 0.45)',
+            boxShadow: 'inset 0 -3px 8px rgba(245,158,11,0.32)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0"
+            style={{
+              borderRadius: '44% 56% 52% 48% / 58% 42% 62% 38%',
+              background: 'linear-gradient(180deg, #fbbf24 0%, #ea580c 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-4/5 rounded-full bg-amber-900/55" />
+            <span className="h-1 w-1/2 rounded-full bg-orange-700/45" />
+          </div>
+          <span
+            className="h-3.5 w-2 rounded-b-full"
+            style={{ background: 'linear-gradient(180deg, #fde047 0%, #c2410c 100%)' }}
+          />
+        </div>
+      );
+    case 'thunderstorm_rain':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden rounded-xl px-2.5 py-2"
+          style={{
+            background:
+              'linear-gradient(145deg, rgba(15,23,42,0.92) 0%, rgba(30,58,138,0.48) 55%, rgba(13,24,41,0.94) 100%)',
+            border: '1px solid rgba(147, 197, 253, 0.5)',
+            boxShadow: 'inset 0 1px 0 rgba(224,242,254,0.55)',
+          }}
+        >
+          <span
+            className="h-4 w-3.5 shrink-0"
+            style={{
+              clipPath: 'polygon(50% 0%, 92% 62%, 75% 96%, 25% 96%, 8% 62%)',
+              background: 'linear-gradient(180deg, #bae6fd 0%, #2563eb 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-3/4 rounded-full bg-blue-100/70" />
+            <span className="h-1 w-2/3 rounded-full bg-blue-400/45" />
+          </div>
+          <span className="h-4 w-[1.5px] rotate-[14deg] bg-sky-200/80 shadow-[0_0_6px_#93c5fd]" />
+        </div>
+      );
+    case 'apocalyptic_overgrown':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            borderRadius: '3px 10px 4px 9px',
+            background:
+              'linear-gradient(135deg, rgba(24,38,22,0.92) 0%, rgba(77,124,15,0.34) 100%)',
+            border: '1px solid rgba(132, 204, 22, 0.48)',
+            boxShadow: 'inset 0 0 0 1px rgba(5, 8, 5, 0.7)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0"
+            style={{
+              borderRadius: '3px 7px 3px 7px',
+              background: 'linear-gradient(135deg, #bef264 0%, #4d7c0f 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-3/4 bg-lime-100/65" />
+            <span className="h-1 w-1/2 bg-lime-400/45" />
+          </div>
+          <span className="h-2.5 w-4 rounded-t-full bg-lime-600/75" />
+        </div>
+      );
+    case 'liquid_mercury':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            borderRadius: '18px 6px 18px 6px',
+            background:
+              'linear-gradient(122deg, rgba(255,255,255,0.22) 0%, rgba(15,23,42,0.88) 46%, rgba(226,232,240,0.24) 72%, rgba(15,23,42,0.92) 100%)',
+            border: '1px solid rgba(226, 232, 240, 0.5)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.85)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0 rounded-full"
+            style={{
+              background: 'linear-gradient(145deg, #ffffff 0%, #94a3b8 55%, #334155 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-4/5 rounded-full bg-slate-100/80" />
+            <span className="h-1 w-1/2 rounded-full bg-slate-400/50" />
+          </div>
+          <span className="h-3.5 w-5 rounded-full bg-gradient-to-r from-slate-400 via-white to-slate-500 opacity-80" />
+        </div>
+      );
+    case 'bioluminescent_abyss':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            clipPath: 'polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px)',
+            background:
+              'linear-gradient(145deg, rgba(4,22,34,0.95) 0%, rgba(20,184,166,0.28) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(153,246,228,0.65)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0 rounded-full border border-teal-300/80"
+            style={{
+              background: 'radial-gradient(circle, #99f6e4 0%, #0d9488 70%)',
+              boxShadow: '0 0 8px rgba(45,212,191,0.75)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-3/4 rounded-sm bg-cyan-100/75" />
+            <span className="h-1 w-1/2 rounded-sm bg-teal-400/50" />
+          </div>
+          <span className="h-3.5 w-3.5 rounded-full border border-teal-300/60" />
+        </div>
+      );
+    case 'sakura_twilight':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            borderRadius: '18px 4px 18px 4px',
+            background:
+              'linear-gradient(135deg, rgba(34,18,38,0.9) 0%, rgba(244,114,182,0.26) 65%, rgba(253,186,116,0.22) 100%)',
+            border: '1px solid rgba(249, 168, 212, 0.45)',
+            boxShadow: 'inset 0 1px 0 rgba(253,230,138,0.45)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0"
+            style={{
+              borderRadius: '80% 10% 80% 10%',
+              background: 'linear-gradient(135deg, #fbcfe8 0%, #db2777 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-3/4 rounded-full bg-pink-100/75" />
+            <span className="h-1 w-1/2 rounded-full bg-pink-300/45" />
+          </div>
+          <span className="h-4 w-[1px] bg-amber-200/50" />
+        </div>
+      );
+    case 'obsidian_magma':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            clipPath:
+              'polygon(6px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 12px 100%, 0 calc(100% - 12px), 0 6px)',
+            background:
+              'linear-gradient(135deg, rgba(20,10,8,0.95) 0%, rgba(234,88,12,0.34) 55%, rgba(250,204,21,0.22) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(250,204,21,0.6)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0"
+            style={{
+              clipPath: 'polygon(20% 0%, 85% 15%, 100% 70%, 60% 100%, 0% 65%)',
+              background: 'linear-gradient(135deg, #fef08a 0%, #ea580c 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-3/4 bg-orange-100/75" />
+            <span className="h-1 w-2/3 bg-amber-400/55" />
+          </div>
+          <span className="h-0.5 w-4 rotate-[-28deg] bg-amber-300 shadow-[0_0_6px_#f97316]" />
+        </div>
+      );
+    case 'holographic_prism':
+      return (
+        <div
+          className="relative flex flex-1 items-center justify-between overflow-hidden px-2.5 py-2"
+          style={{
+            clipPath:
+              'polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px)',
+            background:
+              'linear-gradient(125deg, rgba(56,189,248,0.28) 0%, rgba(18,18,40,0.9) 45%, rgba(192,132,252,0.32) 75%, rgba(244,114,182,0.28) 100%)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.82)',
+          }}
+        >
+          <span
+            className="h-4 w-4 shrink-0"
+            style={{
+              clipPath: 'polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)',
+              background: 'linear-gradient(135deg, #67e8f9 0%, #c084fc 50%, #f472b6 100%)',
+            }}
+          />
+          <div className="mx-2 flex flex-1 flex-col gap-1">
+            <span className="h-1.5 w-4/5 rounded-sm bg-slate-100/80" />
+            <span className="h-1 w-1/2 rounded-sm bg-purple-300/55" />
+          </div>
+          <span className="h-3.5 w-3.5 rotate-45 bg-gradient-to-br from-cyan-300 via-fuchsia-400 to-amber-200 opacity-85" />
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
 export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
   prefs,
   onSelectTheme,
@@ -695,22 +936,26 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                                 </div>
 
                                 <div className="mt-2.5 flex w-full items-center justify-between gap-2">
-                                  <div
-                                    className="flex flex-1 items-center gap-1.5 rounded-xl p-2"
-                                    style={{
-                                      backgroundColor: t.card,
-                                      border: `1px solid ${rgba(t.border, 0.35)}`,
-                                    }}
-                                  >
-                                    <span
-                                      className="h-4 w-4 rounded-full"
-                                      style={{ backgroundColor: t.primary }}
-                                    />
-                                    <span
-                                      className="h-2.5 flex-1 rounded-full"
-                                      style={{ backgroundColor: rgba(t.textPrimary, 0.25) }}
-                                    />
-                                  </div>
+                                  {isPack ? (
+                                    renderAizenMaterialSpecimen(t)
+                                  ) : (
+                                    <div
+                                      className="flex flex-1 items-center gap-1.5 rounded-xl p-2"
+                                      style={{
+                                        backgroundColor: t.card,
+                                        border: `1px solid ${rgba(t.border, 0.35)}`,
+                                      }}
+                                    >
+                                      <span
+                                        className="h-4 w-4 rounded-full"
+                                        style={{ backgroundColor: t.primary }}
+                                      />
+                                      <span
+                                        className="h-2.5 flex-1 rounded-full"
+                                        style={{ backgroundColor: rgba(t.textPrimary, 0.25) }}
+                                      />
+                                    </div>
+                                  )}
                                   {t.badge && (
                                     <span
                                       className="text-[10px] font-bold tracking-wide"

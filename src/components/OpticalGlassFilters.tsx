@@ -1,14 +1,20 @@
 import React, { useMemo } from 'react';
 
-type NormalMapProfile = 'squircle' | 'crystal_faceted' | 'viscous_melt';
+export type NormalMapProfile =
+  | 'squircle'
+  | 'crystal_faceted'
+  | 'viscous_melt'
+  | 'rain_condensation'
+  | 'abyss_lens';
 
 /**
  * Generates physics-based Snell's-law refraction normal maps (200x200) encoded as
  * R (dx) and B (dy) displacement channels around neutral mid-gray (128).
  *
- * - Center interior stays strictly neutral (128,128,128) so card typography stays crisp.
- * - Bezel uses squircle lens geometry + Snell's law: n1*sin(theta_i) = n2*sin(theta_t)
- *   computed from exact surface height gradient normals rather than an arbitrary curve.
+ * - Card interior stays strictly neutral (128,128,128) so typography remains crisp
+ *   without full-surface feTurbulence blur.
+ * - Bezel uses squircle/crystal/melt/condensation/flange geometry + Snell's law
+ *   from exact height-gradient surface normals.
  */
 function buildSnellNormalMapDataUrl(
   profile: NormalMapProfile,
@@ -28,19 +34,43 @@ function buildSnellNormalMapDataUrl(
   const data = img.data;
   const half = 0.5;
   const innerHalf = half - cornerRadius;
-  const eta = 1.0 / ior; // air -> material
+  const eta = 1.0 / ior;
 
-  // Deterministic Voronoi-style facet seeds along border for crystal_faceted profile
   const facetSeeds =
     profile === 'crystal_faceted'
-      ? Array.from({ length: 18 }, (_, i) => {
-          const angle = (i / 18) * Math.PI * 2;
+      ? Array.from({ length: 20 }, (_, i) => {
+          const angle = (i / 20) * Math.PI * 2;
           return {
             x: 0.5 + Math.cos(angle) * 0.45,
             y: 0.5 + Math.sin(angle) * 0.45,
-            tiltX: Math.cos(angle * 2.5) * 0.36,
-            tiltY: Math.sin(angle * 2.5) * 0.36,
+            tiltX: Math.cos(angle * 3.0) * 0.44,
+            tiltY: Math.sin(angle * 3.0) * 0.44,
           };
+        })
+      : [];
+
+  // Deterministic condensation water-beads resting along perimeter glass edge
+  const edgeDrops =
+    profile === 'rain_condensation'
+      ? Array.from({ length: 24 }, (_, i) => {
+          const perimeter = i / 24;
+          let x = 0.5;
+          let y = 0.08;
+          if (perimeter < 0.25) {
+            x = 0.08 + (perimeter / 0.25) * 0.84;
+            y = 0.055 + ((i * 7) % 3) * 0.015;
+          } else if (perimeter < 0.5) {
+            x = 0.945 - ((i * 5) % 3) * 0.014;
+            y = 0.08 + ((perimeter - 0.25) / 0.25) * 0.84;
+          } else if (perimeter < 0.75) {
+            x = 0.92 - ((perimeter - 0.5) / 0.25) * 0.84;
+            y = 0.94 - ((i * 3) % 3) * 0.015;
+          } else {
+            x = 0.055 + ((i * 11) % 3) * 0.014;
+            y = 0.92 - ((perimeter - 0.75) / 0.25) * 0.84;
+          }
+          const r = 0.022 + (i % 4) * 0.007;
+          return { x, y, r };
         })
       : [];
 
@@ -54,16 +84,14 @@ function buildSnellNormalMapDataUrl(
       const dx = nx - half;
       const ax = Math.abs(dx) - innerHalf;
 
-      // Signed distance inward from rounded-box boundary
       const qx = Math.max(ax, 0);
       const qy = Math.max(ay, 0);
       const outLen = Math.hypot(qx, qy);
       const inwardDist = -(outLen + Math.min(Math.max(ax, ay), 0) - cornerRadius);
 
-      // Viscous melt widens bottom meniscus bezel slightly
       const localBezel =
-        profile === 'viscous_melt' && dy > 0.1
-          ? bezelRatio * (1 + dy * 0.55)
+        profile === 'viscous_melt' && dy > 0.05
+          ? bezelRatio * (1 + dy * 0.72)
           : bezelRatio;
 
       let r = 128;
@@ -73,7 +101,6 @@ function buildSnellNormalMapDataUrl(
       if (inwardDist < localBezel) {
         const u = Math.max(0, Math.min(1, inwardDist / localBezel));
 
-        // Base outward 2D normal at bezel point
         let gradX = 0;
         let gradY = 0;
         if (ax > 0 && ay > 0 && outLen > 1e-5) {
@@ -87,18 +114,15 @@ function buildSnellNormalMapDataUrl(
           gradY = Math.sign(dy);
         }
 
-        // Squircle dome height derivative dh/du: steep at outer edge, flat at interior u=1
-        // h(u) = (1 - (1 - u)^4)^(1/4) -> smooth apple-style continuous curvature meniscus
         const oneMinusU = Math.max(0.001, 1 - u);
         const hVal = Math.pow(Math.max(0.0001, 1 - Math.pow(oneMinusU, 4)), 0.25);
-        const slopeMag = Math.pow(oneMinusU, 3) / Math.max(0.18, Math.pow(hVal, 3));
-        const clampedSlope = Math.min(2.6, slopeMag * 0.85);
+        const slopeMag = Math.pow(oneMinusU, 3) / Math.max(0.16, Math.pow(hVal, 3));
+        const clampedSlope = Math.min(2.8, slopeMag * (profile === 'abyss_lens' ? 1.02 : 0.88));
 
         let nx3 = -gradX * clampedSlope;
         let ny3 = -gradY * clampedSlope;
 
         if (profile === 'crystal_faceted') {
-          // Snap bevel slope toward nearest crystalline facet normal
           let bestIdx = 0;
           let bestDist = Infinity;
           for (let f = 0; f < facetSeeds.length; f++) {
@@ -111,12 +135,30 @@ function buildSnellNormalMapDataUrl(
             }
           }
           const facet = facetSeeds[bestIdx];
-          nx3 += facet.tiltX * (1 - u);
-          ny3 += facet.tiltY * (1 - u);
+          const cleavage = Math.sin((nx * 34 - ny * 26) * Math.PI) * 0.16;
+          nx3 += (facet.tiltX + cleavage) * (1 - u);
+          ny3 += (facet.tiltY - cleavage) * (1 - u);
         } else if (profile === 'viscous_melt') {
-          // Sagging honey meniscus ripples along bottom rim
-          const ripple = Math.sin(nx * 24 + ny * 6) * 0.22 * (1 - u);
-          ny3 -= ripple;
+          const lobe = Math.sin(nx * 22 + ny * 5) * 0.28 * (1 - u);
+          const sag = dy > 0 ? Math.cos(nx * 14) * 0.22 * (1 - u) : 0;
+          ny3 -= lobe + sag;
+          nx3 += Math.sin(nx * 18) * 0.12 * (1 - u);
+        } else if (profile === 'abyss_lens') {
+          const flangeStep = Math.sin(u * Math.PI * 2) * 0.24 * (1 - u);
+          nx3 += -gradX * flangeStep;
+          ny3 += -gradY * flangeStep;
+        } else if (profile === 'rain_condensation') {
+          for (let d = 0; d < edgeDrops.length; d++) {
+            const drop = edgeDrops[d];
+            const ddx = (nx - drop.x) / drop.r;
+            const ddy = (ny - drop.y) / (drop.r * 1.35);
+            const distSq = ddx * ddx + ddy * ddy;
+            if (distSq < 1.0) {
+              const dome = Math.sqrt(Math.max(0.05, 1.0 - distSq));
+              nx3 -= (ddx / dome) * 0.65;
+              ny3 -= (ddy / dome) * 0.65;
+            }
+          }
         }
 
         const nz3 = 1.0;
@@ -125,16 +167,14 @@ function buildSnellNormalMapDataUrl(
         const uy = ny3 / nLen;
         const uz = nz3 / nLen;
 
-        // Incident vector I = (0, 0, -1), cosThetaI = uz
         const cosI = uz;
         const k = 1 - eta * eta * (1 - cosI * cosI);
         if (k >= 0) {
           const factor = eta * cosI - Math.sqrt(k);
           const tx = factor * ux;
           const ty = factor * uy;
-          // Normalize displacement into [0..255] around 128
-          r = Math.max(0, Math.min(255, Math.round(128 + tx * 215)));
-          b = Math.max(0, Math.min(255, Math.round(128 + ty * 215)));
+          r = Math.max(0, Math.min(255, Math.round(128 + tx * 220)));
+          b = Math.max(0, Math.min(255, Math.round(128 + ty * 220)));
           g = Math.max(0, Math.min(255, Math.round(128 + (1 - u) * 72)));
         }
       }
@@ -151,19 +191,14 @@ function buildSnellNormalMapDataUrl(
   return canvas.toDataURL('image/png');
 }
 
-interface RippleSpec {
+interface LensSpec {
   id: string;
   profile: NormalMapProfile;
   bezelScale: number;
-  rippleType?: 'fractalNoise' | 'turbulence';
-  baseFrequency?: string;
-  numOctaves?: number;
-  seed?: number;
-  rippleScale?: number;
-  chromatic?: boolean;
+  chromaticSpread?: number;
 }
 
-const OPTICAL_FILTERS: RippleSpec[] = [
+const OPTICAL_FILTERS: LensSpec[] = [
   {
     id: 'etcha-optical-generic',
     profile: 'squircle',
@@ -172,62 +207,33 @@ const OPTICAL_FILTERS: RippleSpec[] = [
   {
     id: 'etcha-lens-frost',
     profile: 'crystal_faceted',
-    bezelScale: 28,
-    rippleType: 'fractalNoise',
-    baseFrequency: '0.042 0.042',
-    numOctaves: 2,
-    seed: 7,
-    rippleScale: 4,
+    bezelScale: 30,
+    chromaticSpread: 3,
   },
   {
     id: 'etcha-lens-melt',
     profile: 'viscous_melt',
-    bezelScale: 32,
-    rippleType: 'fractalNoise',
-    baseFrequency: '0.008 0.015',
-    numOctaves: 2,
-    seed: 14,
-    rippleScale: 7,
+    bezelScale: 34,
   },
   {
     id: 'etcha-lens-rain',
-    profile: 'squircle',
-    bezelScale: 26,
-    rippleType: 'fractalNoise',
-    baseFrequency: '0.036 0.005',
-    numOctaves: 2,
-    seed: 21,
-    rippleScale: 8,
+    profile: 'rain_condensation',
+    bezelScale: 28,
   },
   {
     id: 'etcha-lens-moss',
-    profile: 'squircle',
+    profile: 'crystal_faceted',
     bezelScale: 22,
-    rippleType: 'turbulence',
-    baseFrequency: '0.022 0.022',
-    numOctaves: 3,
-    seed: 33,
-    rippleScale: 5,
   },
   {
     id: 'etcha-lens-mercury',
     profile: 'viscous_melt',
     bezelScale: 36,
-    rippleType: 'fractalNoise',
-    baseFrequency: '0.01 0.01',
-    numOctaves: 1,
-    seed: 42,
-    rippleScale: 6,
   },
   {
     id: 'etcha-lens-bio',
-    profile: 'squircle',
-    bezelScale: 28,
-    rippleType: 'fractalNoise',
-    baseFrequency: '0.012 0.018',
-    numOctaves: 2,
-    seed: 55,
-    rippleScale: 5,
+    profile: 'abyss_lens',
+    bezelScale: 32,
   },
   {
     id: 'etcha-lens-sakura',
@@ -237,27 +243,24 @@ const OPTICAL_FILTERS: RippleSpec[] = [
   {
     id: 'etcha-lens-magma',
     profile: 'crystal_faceted',
-    bezelScale: 26,
-    rippleType: 'fractalNoise',
-    baseFrequency: '0.018 0.012',
-    numOctaves: 2,
-    seed: 77,
-    rippleScale: 6,
+    bezelScale: 28,
   },
   {
     id: 'etcha-lens-prism',
     profile: 'crystal_faceted',
     bezelScale: 30,
-    chromatic: true,
+    chromaticSpread: 9,
   },
 ];
 
 export const OpticalGlassFilters: React.FC = () => {
-  const maps = useMemo(() => {
+  const maps = useMemo<Record<NormalMapProfile, string>>(() => {
     return {
       squircle: buildSnellNormalMapDataUrl('squircle', 0.145, 0.16, 1.52),
-      crystal_faceted: buildSnellNormalMapDataUrl('crystal_faceted', 0.165, 0.12, 1.56),
-      viscous_melt: buildSnellNormalMapDataUrl('viscous_melt', 0.16, 0.2, 1.48),
+      crystal_faceted: buildSnellNormalMapDataUrl('crystal_faceted', 0.165, 0.11, 1.58),
+      viscous_melt: buildSnellNormalMapDataUrl('viscous_melt', 0.16, 0.21, 1.49),
+      rain_condensation: buildSnellNormalMapDataUrl('rain_condensation', 0.155, 0.14, 1.36),
+      abyss_lens: buildSnellNormalMapDataUrl('abyss_lens', 0.18, 0.12, 1.62),
     };
   }, []);
 
@@ -273,7 +276,9 @@ export const OpticalGlassFilters: React.FC = () => {
       <defs>
         {OPTICAL_FILTERS.map((spec) => {
           const mapUrl = maps[spec.profile];
-          if (spec.chromatic) {
+          const spread = spec.chromaticSpread ?? 0;
+
+          if (spread > 0) {
             return (
               <filter
                 key={spec.id}
@@ -293,11 +298,10 @@ export const OpticalGlassFilters: React.FC = () => {
                   preserveAspectRatio="none"
                   result="bezelMap"
                 />
-                {/* Clean per-channel Snell dispersion without screen-blend contrast haze */}
                 <feDisplacementMap
                   in="SourceGraphic"
                   in2="bezelMap"
-                  scale={spec.bezelScale + 8}
+                  scale={spec.bezelScale + spread}
                   xChannelSelector="R"
                   yChannelSelector="B"
                   result="dispR"
@@ -327,7 +331,7 @@ export const OpticalGlassFilters: React.FC = () => {
                 <feDisplacementMap
                   in="SourceGraphic"
                   in2="bezelMap"
-                  scale={Math.max(10, spec.bezelScale - 8)}
+                  scale={Math.max(8, spec.bezelScale - spread)}
                   xChannelSelector="R"
                   yChannelSelector="B"
                   result="dispB"
@@ -339,7 +343,6 @@ export const OpticalGlassFilters: React.FC = () => {
                   result="chanB"
                 />
 
-                {/* Pure RGB sum (k2=1, k3=1) keeps deep shadows dark & crisp while splitting bezel wavelengths */}
                 <feComposite
                   in="chanR"
                   in2="chanG"
@@ -388,26 +391,7 @@ export const OpticalGlassFilters: React.FC = () => {
                 scale={spec.bezelScale}
                 xChannelSelector="R"
                 yChannelSelector="B"
-                result="bezelRefracted"
               />
-              {spec.rippleScale && spec.baseFrequency ? (
-                <>
-                  <feTurbulence
-                    type={spec.rippleType ?? 'fractalNoise'}
-                    baseFrequency={spec.baseFrequency}
-                    numOctaves={spec.numOctaves ?? 2}
-                    seed={spec.seed ?? 1}
-                    result="microTex"
-                  />
-                  <feDisplacementMap
-                    in="bezelRefracted"
-                    in2="microTex"
-                    scale={spec.rippleScale}
-                    xChannelSelector="R"
-                    yChannelSelector="G"
-                  />
-                </>
-              ) : null}
             </filter>
           );
         })}

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Award,
   BarChart3,
   Check,
   Clock,
@@ -11,15 +12,18 @@ import {
   Plus,
   Settings,
   Sliders,
-  Sparkles,
+  TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   AnimationRefreshRate,
   CellShape,
   CheckmarkStyle,
   FontKey,
+  FrequencyType,
   GlassRenderMode,
   ThemeDefinition,
+  TrackerType,
 } from '../../types/etcha';
 import { PreviewThemeProvider, useTheme } from '../../theme/ThemeProvider';
 import { AIZEN_PACK_ASSETS } from '../../theme/packAssets';
@@ -41,24 +45,87 @@ interface ScopedThemePreviewProps {
 
 type PreviewSceneTab = 'overview' | 'analytics' | 'modal';
 
-const PREVIEW_DAYS = [
-  { label: 'Mon', dayNum: 12, dateString: '2026-06-12', defaultCount: 1 },
-  { label: 'Tue', dayNum: 13, dateString: '2026-06-13', defaultCount: 1 },
-  { label: 'Wed', dayNum: 14, dateString: '2026-06-14', defaultCount: 0 },
-  { label: 'Thu', dayNum: 15, dateString: '2026-06-15', defaultCount: 1 },
-  { label: 'Fri', dayNum: 16, dateString: '2026-06-16', defaultCount: 1 },
-  { label: 'Sat', dayNum: 17, dateString: '2026-06-17', defaultCount: 1 },
-  { label: 'Sun', dayNum: 18, dateString: '2026-06-18', defaultCount: 0 },
+interface SampleHabit {
+  id: string;
+  icon: string;
+  title: string;
+  baseStreak: number;
+  defaultCounts: number[];
+}
+
+const SAMPLE_HABITS: SampleHabit[] = [
+  {
+    id: 'walk',
+    icon: '🌱',
+    title: 'Morning Walk',
+    baseStreak: 12,
+    defaultCounts: [1, 1, 0, 1, 1, 1, 0],
+  },
+  {
+    id: 'read',
+    icon: '📚',
+    title: 'Read 20 Pages',
+    baseStreak: 7,
+    defaultCounts: [1, 0, 1, 1, 1, 0, 1],
+  },
+  {
+    id: 'water',
+    icon: '💧',
+    title: 'Hydrate 2L',
+    baseStreak: 19,
+    defaultCounts: [1, 1, 1, 1, 0, 1, 0],
+  },
 ];
 
-const MONTHLY_SAMPLE = [
-  { label: 'J', pct: 48 },
-  { label: 'F', pct: 64 },
-  { label: 'M', pct: 58 },
-  { label: 'A', pct: 82 },
-  { label: 'M', pct: 74 },
-  { label: 'J', pct: 94 },
+const PREVIEW_DAYS = [
+  { label: 'Mon', dayNum: 12, dateString: '2026-06-12' },
+  { label: 'Tue', dayNum: 13, dateString: '2026-06-13' },
+  { label: 'Wed', dayNum: 14, dateString: '2026-06-14' },
+  { label: 'Thu', dayNum: 15, dateString: '2026-06-15' },
+  { label: 'Fri', dayNum: 16, dateString: '2026-06-16' },
+  { label: 'Sat', dayNum: 17, dateString: '2026-06-17' },
+  { label: 'Sun', dayNum: 18, dateString: '2026-06-18' },
 ];
+
+const MONTHLY_DATA = {
+  year: [
+    { label: 'J', val: 48 },
+    { label: 'F', val: 64 },
+    { label: 'M', val: 58 },
+    { label: 'A', val: 82 },
+    { label: 'M', val: 74 },
+    { label: 'J', val: 94 },
+  ],
+  all: [
+    { label: 'J', val: 72 },
+    { label: 'F', val: 79 },
+    { label: 'M', val: 68 },
+    { label: 'A', val: 91 },
+    { label: 'M', val: 86 },
+    { label: 'J', val: 96 },
+  ],
+};
+
+const DOW_DATA = {
+  year: [
+    { label: 'M', val: 88 },
+    { label: 'T', val: 76 },
+    { label: 'W', val: 82 },
+    { label: 'T', val: 70 },
+    { label: 'F', val: 92 },
+    { label: 'S', val: 64 },
+    { label: 'S', val: 78 },
+  ],
+  all: [
+    { label: 'M', val: 92 },
+    { label: 'T', val: 84 },
+    { label: 'W', val: 88 },
+    { label: 'T', val: 78 },
+    { label: 'F', val: 95 },
+    { label: 'S', val: 74 },
+    { label: 'S', val: 82 },
+  ],
+};
 
 interface InnerStageProps {
   sceneTab: PreviewSceneTab;
@@ -80,28 +147,44 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
   onApply,
 }) => {
   const { theme, glassMode, refreshRate, accentSafe, onPrimary } = useTheme();
-  const [counts, setCounts] = useState<number[]>(() =>
-    PREVIEW_DAYS.map((d) => d.defaultCount)
+  const [selectedHabitId, setSelectedHabitId] = useState<string>('walk');
+  const [habitCountsMap, setHabitCountsMap] = useState<Record<string, number[]>>(() =>
+    Object.fromEntries(SAMPLE_HABITS.map((h) => [h.id, [...h.defaultCounts]]))
   );
+  const [rangeMode, setRangeMode] = useState<'year' | 'all'>('year');
+  const [sampleEmoji, setSampleEmoji] = useState('🌱');
   const [sampleTitle, setSampleTitle] = useState('Morning Walk');
-  const [chipChoice, setChipChoice] = useState<'daily' | 'weekdays'>('daily');
+  const [sampleType, setSampleType] = useState<TrackerType>('good');
+  const [sampleFreq, setSampleFreq] = useState<FrequencyType>('daily');
 
-  const packAsset = AIZEN_PACK_ASSETS[theme.id];
-  const streakCount = useMemo(
-    () => 12 + counts.filter((c) => c > 0).length,
-    [counts]
+  const activeHabit = useMemo(
+    () => SAMPLE_HABITS.find((h) => h.id === selectedHabitId) ?? SAMPLE_HABITS[0],
+    [selectedHabitId]
   );
-  const strengthPct = useMemo(
-    () => Math.min(99, 58 + counts.filter((c) => c > 0).length * 6),
-    [counts]
+  const counts = habitCountsMap[activeHabit.id] ?? activeHabit.defaultCounts;
+  const packAsset = AIZEN_PACK_ASSETS[theme.id];
+
+  const completedInWeek = useMemo(() => counts.filter((c) => c > 0).length, [counts]);
+  const streakCount = activeHabit.baseStreak + completedInWeek;
+  const strengthPct = Math.min(99, 56 + completedInWeek * 6);
+
+  const routineCompleted = useMemo(
+    () =>
+      SAMPLE_HABITS.filter((h) => (habitCountsMap[h.id]?.[6] ?? 0) > 0).length,
+    [habitCountsMap]
   );
 
   const toggleDay = (idx: number) => {
-    setCounts((prev) => prev.map((v, i) => (i === idx ? (v > 0 ? 0 : 1) : v)));
+    setHabitCountsMap((prev) => ({
+      ...prev,
+      [activeHabit.id]: (prev[activeHabit.id] ?? activeHabit.defaultCounts).map(
+        (v, i) => (i === idx ? (v > 0 ? 0 : 1) : v)
+      ),
+    }));
   };
 
   return (
-    <div className="relative flex min-h-[395px] flex-col justify-between overflow-hidden p-3.5 sm:p-4">
+    <div className="relative flex min-h-[430px] flex-col justify-between overflow-hidden p-3.5 sm:p-4">
       <AmbientBackdrop ambientMotionEnabled scoped />
 
       {/* Top Bar: Theme Identity & View Switcher */}
@@ -150,7 +233,7 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
         <div
           className="flex items-center gap-0.5 rounded-xl p-0.5 glass-subtle"
           role="tablist"
-          aria-label="Preview view"
+          aria-label="Preview scene"
         >
           {(
             [
@@ -193,7 +276,7 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
       </div>
 
       {/* Main Live Component Canvas */}
-      <div className="relative z-10 my-3 flex-1">
+      <div className="relative z-10 my-2.5 flex-1">
         <AnimatePresence mode="wait">
           {sceneTab === 'overview' ? (
             <motion.div
@@ -203,35 +286,67 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
               exit={{ opacity: 0, y: -6 }}
               className="space-y-2.5"
             >
-              {/* Representative Dashboard Status Card */}
-              <div className="rounded-2xl p-3.5 glass-elevated space-y-2.5">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p
-                      className="text-[11px] font-medium"
-                      style={{ color: theme.textSecondary }}
+              {/* Real Habit Switcher Chips */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {SAMPLE_HABITS.map((h) => {
+                  const selected = h.id === activeHabit.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => setSelectedHabitId(h.id)}
+                      className="theme-chip flex min-h-[28px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                      style={{
+                        backgroundColor: selected
+                          ? theme.primary
+                          : rgba(theme.border, theme.isDark ? 0.16 : 0.08),
+                        color: selected ? onPrimary : theme.textPrimary,
+                        border: `1px solid ${
+                          selected ? theme.primary : rgba(theme.border, 0.2)
+                        }`,
+                      }}
                     >
-                      Active streak
-                    </p>
-                    <div className="flex items-baseline gap-1.5">
-                      <span
-                        className="text-2xl font-bold tracking-tight tabular-nums"
+                      <span>{h.icon}</span>
+                      <span>{h.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Representative HomeView Status Card */}
+              <div className="rounded-2xl p-3 glass-elevated space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base glass-subtle">
+                      {activeHabit.icon}
+                    </span>
+                    <div>
+                      <h3
+                        className="text-xs font-bold leading-tight"
                         style={{ color: theme.textPrimary }}
                       >
-                        {streakCount}
-                      </span>
-                      <span
-                        className="text-xs font-medium"
-                        style={{ color: theme.textSecondary }}
-                      >
-                        days
-                      </span>
+                        {activeHabit.title}
+                      </h3>
+                      <div className="mt-0.5 flex items-baseline gap-1">
+                        <span
+                          className="text-xl font-bold tracking-tight tabular-nums"
+                          style={{ color: theme.textPrimary }}
+                        >
+                          {streakCount}
+                        </span>
+                        <span
+                          className="text-[11px] font-medium"
+                          style={{ color: theme.textSecondary }}
+                        >
+                          day streak
+                        </span>
+                      </div>
                     </div>
                   </div>
 
                   <div className="text-right">
                     <p
-                      className="text-[11px] font-medium"
+                      className="text-[10px] font-medium"
                       style={{ color: theme.textSecondary }}
                     >
                       Strength
@@ -258,13 +373,15 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
                     className="theme-cta flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
                   >
                     <Flame className="h-3.5 w-3.5" />
-                    <span>{counts[6] > 0 ? 'Checked In Today' : 'Check In Today'}</span>
+                    <span>
+                      {counts[6] > 0 ? 'Checked In Today' : '+1 Check-In Today'}
+                    </span>
                   </button>
                   <span
-                    className="theme-chip flex min-h-[34px] items-center rounded-xl px-2.5 text-[11px] font-semibold glass-subtle"
+                    className="flex min-h-[34px] items-center rounded-xl px-2.5 text-[11px] font-semibold tabular-nums glass-subtle"
                     style={{ color: theme.textPrimary }}
                   >
-                    🌱 Walk
+                    {routineCompleted}/{SAMPLE_HABITS.length} done
                   </span>
                 </div>
               </div>
@@ -273,9 +390,9 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
               <div className="rounded-2xl p-3 glass-card space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold" style={{ color: theme.textPrimary }}>
-                    This Week · Interactive Cells
+                    Weekly Grid · Real Cells
                   </span>
-                  <span style={{ color: theme.textSecondary }}>Tap any day</span>
+                  <span style={{ color: theme.textSecondary }}>Tap to log</span>
                 </div>
                 <div className="grid grid-cols-7 gap-1.5">
                   {PREVIEW_DAYS.map((day, idx) => (
@@ -312,13 +429,13 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
               </div>
 
               {/* Real .glass-dock Bottom Navigation Replica */}
-              <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center justify-between gap-2 px-0.5">
                 <div className="grid flex-1 grid-cols-4 items-center rounded-2xl px-2 py-1 glass-dock">
                   {[
                     { icon: Home, label: 'Home', active: true },
-                    { icon: BarChart3, label: 'Stats', active: false },
+                    { icon: BarChart3, label: 'Analytics', active: false },
                     { icon: Clock, label: 'History', active: false },
-                    { icon: Settings, label: 'Prefs', active: false },
+                    { icon: Settings, label: 'Settings', active: false },
                   ].map((nav) => {
                     const NavIcon = nav.icon;
                     return (
@@ -338,7 +455,10 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
                     );
                   })}
                 </div>
-                <div className="theme-cta flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow">
+                <div
+                  className="theme-cta flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow"
+                  aria-hidden="true"
+                >
                   <Plus className="h-4 w-4" />
                 </div>
               </div>
@@ -351,71 +471,176 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
               exit={{ opacity: 0, y: -6 }}
               className="space-y-2.5"
             >
-              {/* Monthly Trend Bars */}
-              <div className="rounded-2xl p-3.5 glass-card space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold" style={{ color: theme.textPrimary }}>
-                    Monthly Trend
-                  </span>
-                  <span
-                    className="text-[11px] font-semibold tabular-nums"
+              {/* Summary Stat Tiles (mirrors AnalyticsView 4-card header) */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-2xl p-2.5 glass-card">
+                  <p className="text-[10px]" style={{ color: theme.textSecondary }}>
+                    Logged Days
+                  </p>
+                  <p
+                    className="mt-0.5 text-base font-bold tabular-nums"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    {rangeMode === 'year' ? 142 : 318}
+                  </p>
+                </div>
+                <div className="rounded-2xl p-2.5 glass-card">
+                  <p className="text-[10px]" style={{ color: theme.textSecondary }}>
+                    Strength
+                  </p>
+                  <p
+                    className="mt-0.5 text-base font-bold tabular-nums"
                     style={{ color: accentSafe }}
                   >
-                    88% consistency
-                  </span>
+                    {strengthPct}%
+                  </p>
                 </div>
-                <div className="flex h-24 items-end gap-2 pt-1">
-                  {MONTHLY_SAMPLE.map((bar) => (
-                    <div
-                      key={bar.label}
-                      className="flex h-full flex-1 flex-col items-center gap-1"
-                    >
-                      <div className="flex w-full flex-1 items-end">
-                        <div
-                          className="theme-chart-bar w-full rounded-t-lg"
-                          style={{ height: `${bar.pct}%` }}
-                        />
-                      </div>
-                      <span
-                        className="text-[10px] font-medium"
-                        style={{ color: theme.textSecondary }}
-                      >
-                        {bar.label}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full glass-subtle">
-                  <div
-                    className="theme-progress-fill h-full rounded-full"
-                    style={{ width: '88%' }}
-                  />
-                </div>
-              </div>
-
-              {/* Milestone Cards */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-2xl p-3 glass-elevated">
+                <div className="rounded-2xl p-2.5 glass-card">
                   <p className="text-[10px]" style={{ color: theme.textSecondary }}>
                     Best Streak
                   </p>
                   <p
-                    className="mt-0.5 text-lg font-bold tabular-nums"
+                    className="mt-0.5 text-base font-bold tabular-nums"
                     style={{ color: theme.textPrimary }}
                   >
-                    42 days
+                    42d
                   </p>
                 </div>
-                <div className="rounded-2xl p-3 glass-elevated">
-                  <p className="text-[10px]" style={{ color: theme.textSecondary }}>
-                    Total Check-Ins
-                  </p>
-                  <p
-                    className="mt-0.5 text-lg font-bold tabular-nums"
-                    style={{ color: accentSafe }}
-                  >
-                    186
-                  </p>
+              </div>
+
+              {/* Monthly Consistency + Range Switch */}
+              <div className="flex items-center justify-between gap-2.5 rounded-2xl p-2.5 glass-card">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-semibold">
+                    <span style={{ color: theme.textPrimary }}>Month Consistency</span>
+                    <span className="tabular-nums" style={{ color: accentSafe }}>
+                      {rangeMode === 'year' ? '88%' : '91%'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full glass-subtle">
+                    <div
+                      className="theme-progress-fill h-full rounded-full transition-all duration-300"
+                      style={{ width: rangeMode === 'year' ? '88%' : '91%' }}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-0.5 rounded-lg p-0.5 glass-subtle">
+                  {(['year', 'all'] as const).map((r) => {
+                    const active = rangeMode === r;
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRangeMode(r)}
+                        className="rounded-md px-2 py-1 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: active ? theme.primary : 'transparent',
+                          color: active ? onPrimary : theme.textSecondary,
+                        }}
+                      >
+                        {r === 'year' ? 'Year' : 'All'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Monthly Trend + Day-of-Week Side by Side */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-2xl p-3 glass-card space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold" style={{ color: theme.textPrimary }}>
+                      Monthly
+                    </span>
+                    <TrendingUp className="h-3.5 w-3.5" style={{ color: accentSafe }} />
+                  </div>
+                  <div className="flex h-20 items-end gap-1.5 pt-1">
+                    {MONTHLY_DATA[rangeMode].map((bar) => (
+                      <div
+                        key={bar.label}
+                        className="flex h-full flex-1 flex-col items-center gap-1"
+                      >
+                        <div className="flex w-full flex-1 items-end">
+                          <div
+                            className="theme-chart-bar w-full rounded-t-md transition-all duration-300"
+                            style={{ height: `${bar.val}%` }}
+                          />
+                        </div>
+                        <span
+                          className="text-[9px] font-medium"
+                          style={{ color: theme.textSecondary }}
+                        >
+                          {bar.label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl p-3 glass-card space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold" style={{ color: theme.textPrimary }}>
+                      Rhythm
+                    </span>
+                    <Flame className="h-3.5 w-3.5" style={{ color: accentSafe }} />
+                  </div>
+                  <div className="flex h-20 items-end gap-1 pt-1">
+                    {DOW_DATA[rangeMode].map((bar, idx) => (
+                      <div
+                        key={`${bar.label}_${idx}`}
+                        className="flex h-full flex-1 flex-col items-center gap-1"
+                      >
+                        <div className="flex w-full flex-1 items-end">
+                          <div
+                            className="theme-chart-bar w-full rounded-t-md transition-all duration-300"
+                            style={{ height: `${bar.val}%` }}
+                          />
+                        </div>
+                        <span
+                          className="text-[9px] font-medium"
+                          style={{ color: theme.textSecondary }}
+                        >
+                          {bar.label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Milestones Strip */}
+              <div className="rounded-2xl p-2.5 glass-elevated">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-bold" style={{ color: theme.textPrimary }}>
+                    Streak Milestones
+                  </span>
+                  <Award className="h-3.5 w-3.5" style={{ color: accentSafe }} />
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { label: '7d', unlocked: true },
+                    { label: '14d', unlocked: true },
+                    { label: '30d', unlocked: true },
+                    { label: '100d', unlocked: false },
+                  ].map((ms) => (
+                    <div
+                      key={ms.label}
+                      className="flex items-center justify-center gap-1 rounded-xl py-1.5 text-[10px] font-bold tabular-nums"
+                      style={{
+                        backgroundColor: ms.unlocked
+                          ? rgba(theme.primary, 0.18)
+                          : rgba(theme.border, 0.08),
+                        border: `1px solid ${
+                          ms.unlocked ? theme.primary : rgba(theme.border, 0.16)
+                        }`,
+                        color: theme.textPrimary,
+                        opacity: ms.unlocked ? 1 : 0.6,
+                      }}
+                    >
+                      <span>{ms.unlocked ? '🏆' : '🔒'}</span>
+                      <span>{ms.label}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             </motion.div>
@@ -426,63 +651,152 @@ const ScopedPreviewStageContent: React.FC<InnerStageProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
             >
-              {/* Representative .glass-modal Surface */}
-              <div className="rounded-2xl p-4 glass-modal space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold" style={{ color: theme.textPrimary }}>
-                    Habit Editor Surface
-                  </span>
-                  <Sparkles className="h-3.5 w-3.5" style={{ color: accentSafe }} />
-                </div>
-
-                <input
-                  type="text"
-                  value={sampleTitle}
-                  onChange={(e) => setSampleTitle(e.target.value)}
-                  aria-label="Preview habit title input"
-                  className="theme-input min-h-[38px] w-full rounded-xl px-3 text-xs font-semibold"
-                  style={{ color: theme.textPrimary }}
-                />
-
-                <div className="grid grid-cols-2 gap-2">
-                  {(['daily', 'weekdays'] as const).map((opt) => {
-                    const active = chipChoice === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setChipChoice(opt)}
-                        className="theme-chip min-h-[34px] rounded-xl text-xs font-semibold capitalize"
-                        style={{
-                          backgroundColor: active
-                            ? theme.primary
-                            : rgba(theme.border, 0.12),
-                          color: active ? onPrimary : theme.textPrimary,
-                          border: `1px solid ${
-                            active ? theme.primary : rgba(theme.border, 0.2)
-                          }`,
-                        }}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
+              {/* Faithful HabitEditorModal Replica inside .glass-modal */}
+              <div className="overflow-hidden rounded-2xl glass-modal">
+                <div
+                  className="flex items-center justify-between border-b px-3.5 py-2.5"
+                  style={{ borderColor: rgba(theme.border, 0.16) }}
+                >
+                  <h3 className="text-xs font-bold" style={{ color: theme.textPrimary }}>
+                    Habit Settings
+                  </h3>
                   <span
-                    className="flex min-h-[34px] items-center rounded-xl px-3 text-xs font-semibold glass-subtle"
-                    style={{ color: theme.textSecondary }}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                    aria-hidden="true"
                   >
-                    Cancel
+                    <X className="h-3.5 w-3.5" />
                   </span>
-                  <button
-                    type="button"
-                    onClick={onApply}
-                    className="theme-cta flex min-h-[34px] items-center rounded-xl px-3.5 text-xs font-bold"
+                </div>
+
+                <div className="space-y-3 p-3.5">
+                  <div className="space-y-1">
+                    <label
+                      className="block text-[10px] font-semibold"
+                      style={{ color: theme.textSecondary }}
+                    >
+                      Habit Name &amp; Emoji
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={sampleEmoji}
+                        onChange={(e) => setSampleEmoji(e.target.value)}
+                        maxLength={4}
+                        aria-label="Preview habit emoji"
+                        className="theme-input h-9 w-11 rounded-xl text-center text-sm"
+                        style={{ color: theme.textPrimary }}
+                      />
+                      <input
+                        type="text"
+                        value={sampleTitle}
+                        onChange={(e) => setSampleTitle(e.target.value)}
+                        aria-label="Preview habit title input"
+                        className="theme-input h-9 flex-1 rounded-xl px-3 text-xs font-semibold"
+                        style={{ color: theme.textPrimary }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span
+                      className="block text-[10px] font-semibold"
+                      style={{ color: theme.textSecondary }}
+                    >
+                      Habit Type
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'good', label: 'Build Good' },
+                          { id: 'misc', label: 'Misc' },
+                          { id: 'bad', label: 'Quit' },
+                        ] as { id: TrackerType; label: string }[]
+                      ).map((opt) => {
+                        const active = sampleType === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSampleType(opt.id)}
+                            className="theme-chip min-h-[30px] rounded-xl text-[11px] font-semibold"
+                            style={{
+                              backgroundColor: active
+                                ? theme.primary
+                                : rgba(theme.border, 0.12),
+                              color: active ? onPrimary : theme.textPrimary,
+                              border: `1px solid ${
+                                active ? theme.primary : rgba(theme.border, 0.2)
+                              }`,
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span
+                      className="block text-[10px] font-semibold"
+                      style={{ color: theme.textSecondary }}
+                    >
+                      Schedule Frequency
+                    </span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'daily', label: 'Daily' },
+                          { id: 'weekdays', label: 'Weekdays' },
+                          { id: 'custom_days', label: 'Custom' },
+                          { id: 'weekly_quota', label: 'Weekly' },
+                        ] as { id: FrequencyType; label: string }[]
+                      ).map((f) => {
+                        const active = sampleFreq === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setSampleFreq(f.id)}
+                            className="theme-chip min-h-[28px] rounded-xl px-1 text-[10px] font-semibold"
+                            style={{
+                              backgroundColor: active
+                                ? theme.primary
+                                : rgba(theme.border, 0.12),
+                              color: active ? onPrimary : theme.textPrimary,
+                              border: `1px solid ${
+                                active ? theme.primary : rgba(theme.border, 0.2)
+                              }`,
+                            }}
+                          >
+                            {f.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex items-center justify-end gap-2 border-t pt-2.5"
+                    style={{ borderColor: rgba(theme.border, 0.14) }}
                   >
-                    Save Habit
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectSceneTab('overview')}
+                      className="flex min-h-[32px] items-center rounded-xl px-3 text-xs font-semibold glass-subtle"
+                      style={{ color: theme.textSecondary }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onApply}
+                      className="theme-cta flex min-h-[32px] items-center rounded-xl px-3.5 text-xs font-bold"
+                    >
+                      Save Habit
+                    </button>
+                  </div>
                 </div>
               </div>
             </motion.div>

@@ -614,6 +614,7 @@ export default function App() {
       <OpticalGlassFilters />
       <AmbientBackdrop
         ambientMotionEnabled={prefs.ambient_motion_enabled === 'true'}
+        paused={showThemeStudio}
       />
       <CelebrationCanvas burstKey={burstKey} accentHex={burstAccent} />
 

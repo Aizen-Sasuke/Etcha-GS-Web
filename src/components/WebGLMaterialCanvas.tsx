@@ -11,6 +11,7 @@ interface WebGLMaterialCanvasProps {
   ambientTertiary: string;
   frameIntervalMs: number;
   animate: boolean;
+  paused?: boolean;
   flashRef?: React.MutableRefObject<number>;
   className?: string;
   scoped?: boolean;
@@ -74,28 +75,30 @@ float fbm(vec2 p) {
   return v;
 }
 
-// Returns vec2(minDist, edgeDist)
-vec2 voronoiEdge(vec2 x, float drift) {
+// Returns vec3(minDist, edgeDist, cellIdHash)
+vec3 voronoiCell(vec2 x, float drift) {
   vec2 n = floor(x);
   vec2 f = fract(x);
   float md = 8.0;
   float md2 = 8.0;
+  float cid = 0.0;
   for (int j = -1; j <= 1; j++) {
     for (int i = -1; i <= 1; i++) {
       vec2 g = vec2(float(i), float(j));
-      vec2 o = hash22(n + g);
-      o = 0.5 + 0.38 * sin(drift + 6.2831 * o);
+      vec2 seed = hash22(n + g);
+      vec2 o = 0.5 + 0.38 * sin(drift + 6.2831 * seed);
       vec2 r = g + o - f;
       float d = dot(r, r);
       if (d < md) {
         md2 = md;
         md = d;
+        cid = seed.x;
       } else if (d < md2) {
         md2 = d;
       }
     }
   }
-  return vec2(sqrt(md), sqrt(md2) - sqrt(md));
+  return vec3(sqrt(md), sqrt(md2) - sqrt(md), cid);
 }
 
 void main() {
@@ -105,108 +108,150 @@ void main() {
   vec2 ptr = (u_pointer - 0.5) * aspect;
   float t = u_time;
 
-  vec3 base = mix(u_start, u_end, smoothstep(0.0, 1.0, uv.y * 0.75 + uv.x * 0.25));
+  vec3 base = mix(u_start, u_end, smoothstep(0.0, 1.0, uv.y * 0.72 + uv.x * 0.28));
   vec3 col = base;
 
   if (u_mode == 1) {
-    // 1. FrostXGlass: Glacial Voronoi crystal plates + refractive frost glints
-    vec2 vor = voronoiEdge(p * 4.2 + vec2(t * 0.03, -t * 0.02), t * 0.15);
-    float facetLine = 1.0 - smoothstep(0.0, 0.075, vor.y);
-    float rime = fbm(p * 5.5 + t * 0.06);
-    float ptrGlow = exp(-dot(p - ptr, p - ptr) * 4.5);
-    col = mix(base, u_hi * 0.55, 0.24 * (1.0 - vor.x));
-    col += u_ter * facetLine * (0.28 + 0.35 * ptrGlow);
-    col += u_hi * smoothstep(0.52, 0.9, rime) * 0.22;
-    col += vec3(0.82, 0.95, 1.0) * ptrGlow * 0.16;
+    // 1. FrostXGlass: Dual-scale faceted ice plates + directional crystal specular + perimeter rime
+    vec3 macro = voronoiCell(p * 3.4 + vec2(t * 0.015, -t * 0.01), t * 0.08);
+    vec3 micro = voronoiCell(p * 11.0 + macro.z * 3.1, t * 0.04);
+    float bevelEdge = 1.0 - smoothstep(0.0, 0.055, macro.y);
+    float subFacet = 1.0 - smoothstep(0.0, 0.08, micro.y);
+    float facetTilt = sin(macro.z * 19.0 + p.x * 3.0 - p.y * 2.0 + ptr.x * 2.2);
+    float specularFacet = pow(clamp(0.5 + 0.5 * facetTilt, 0.0, 1.0), 4.0);
+    float edgeRime = smoothstep(0.35, 0.92, length(uv - 0.5) * 1.45 + (fbm(p * 7.0) - 0.5) * 0.45);
+    float ptrGlow = exp(-dot(p - ptr, p - ptr) * 3.8);
+
+    col = mix(base, u_hi * 0.42, 0.22 * (1.0 - macro.x));
+    col += u_hi * specularFacet * 0.16;
+    col += mix(u_hi, u_ter, 0.7) * bevelEdge * (0.34 + 0.38 * ptrGlow);
+    col += u_ter * subFacet * 0.09 * (0.4 + 0.6 * edgeRime);
+    col = mix(col, mix(u_hi, vec3(0.92, 0.98, 1.0), 0.55), edgeRime * 0.18);
   } else if (u_mode == 2) {
-    // 2. Summer Melt: Warm sunlit amber honey caustics & convective heat
-    float w1 = sin(p.x * 7.5 + t * 0.8 + sin(p.y * 5.0 - t * 0.5));
-    float w2 = cos(p.y * 6.5 - t * 0.65 + cos(p.x * 4.5 + t * 0.4));
-    float caustic = pow(clamp(0.5 + 0.5 * (w1 * w2), 0.0, 1.0), 3.0);
-    float honeyPool = fbm(p * 3.0 + vec2(0.0, -t * 0.16));
-    float sunGlow = exp(-dot(p - ptr * 0.6, p - ptr * 0.6) * 2.6);
-    col = mix(base, u_hi, 0.16 + 0.22 * honeyPool);
-    col += vec3(1.0, 0.96, 0.82) * caustic * 0.28;
-    col += u_ter * smoothstep(0.45, 0.9, honeyPool) * 0.14;
-    col += vec3(1.0, 0.88, 0.62) * sunGlow * 0.18;
+    // 2. Summer Melt: Focused Voronoi sunlight honey caustics & warm convective nectar flow
+    vec2 flowP = p * 2.9 + vec2(sin(p.y * 2.4 + t * 0.22) * 0.18, -t * 0.12);
+    vec3 v1 = voronoiCell(flowP, t * 0.55);
+    vec3 v2 = voronoiCell(flowP * 1.35 + vec2(1.7, -0.9), -t * 0.42);
+    float causticNet = pow(1.0 - clamp(min(v1.y, v2.y) * 2.2, 0.0, 1.0), 3.0);
+    float amberPool = fbm(p * 2.6 + vec2(0.0, -t * 0.14));
+    float sunGlow = exp(-dot(p - ptr * 0.65, p - ptr * 0.65) * 2.4);
+
+    col = mix(base, vec3(0.99, 0.84, 0.46), 0.18 + 0.22 * amberPool);
+    col = mix(col, u_hi * 0.95, 0.12 * smoothstep(0.42, 0.88, amberPool));
+    col += vec3(1.0, 0.96, 0.82) * causticNet * 0.34;
+    col += vec3(1.0, 0.86, 0.54) * sunGlow * 0.20;
   } else if (u_mode == 3) {
-    // 3. Thunderstorm Rain: Rolling storm clouds + window condensation + lightning flare
-    float clouds = fbm(p * 2.8 + vec2(t * 0.14, t * 0.04));
-    float streaks = fbm(vec2(p.x * 26.0, p.y * 2.5 + t * 0.75));
-    col = mix(base, vec3(0.11, 0.19, 0.32), clouds * 0.55);
-    col += u_hi * smoothstep(0.55, 0.92, streaks) * 0.11;
-    // Lightning cloud illumination
-    vec2 boltPos = vec2(0.18, 0.28);
-    float flashSpread = exp(-dot(p - boltPos, p - boltPos) * 1.4);
-    col += mix(u_hi, vec3(0.9, 0.96, 1.0), 0.65) * u_flash * (0.28 + 0.65 * flashSpread) * (0.6 + 0.6 * clouds);
+    // 3. Thunderstorm Rain: Layered cumulonimbus anvil + wind-driven rain sheets + internal lightning
+    float highCloud = fbm(p * 2.2 + vec2(t * 0.11, t * 0.03));
+    float lowDeck = fbm(p * 4.4 + vec2(t * 0.22 + 3.1, -t * 0.05));
+    vec2 slanted = vec2(p.x * 28.0 + p.y * 5.5, p.y * 2.6 + t * 0.88);
+    float rainSheet = smoothstep(0.54, 0.92, fbm(slanted));
+    float mist = smoothstep(0.35, 0.95, 1.0 - uv.y) * lowDeck;
+
+    col = mix(base, vec3(0.08, 0.14, 0.26), highCloud * 0.62);
+    col = mix(col, vec3(0.05, 0.10, 0.19), lowDeck * 0.38);
+    col += u_hi * rainSheet * 0.12;
+    col += vec3(0.35, 0.52, 0.72) * mist * 0.08;
+
+    vec2 boltPos = vec2(0.16, 0.26);
+    float scatter = exp(-dot(p - boltPos, p - boltPos) * 1.25);
+    float cloudLit = smoothstep(0.28, 0.85, highCloud) * 0.85 + 0.25;
+    col += mix(u_hi, vec3(0.92, 0.97, 1.0), 0.68) * u_flash * (0.24 + 0.76 * scatter) * cloudLit;
   } else if (u_mode == 4) {
-    // 4. Apocalyptic Overgrown: Concrete grit + creeping moss haze + toxic smog
-    float grime = fbm(p * 4.0 + vec2(t * 0.04, -t * 0.02));
-    float edgeMask = smoothstep(0.25, 0.92, length(p));
-    float mossPatch = smoothstep(0.46, 0.78, fbm(p * 5.2 + 2.1));
-    col = mix(base, vec3(0.10, 0.13, 0.09), grime * 0.45);
-    col = mix(col, u_hi * 0.42, mossPatch * edgeMask * 0.52);
-    col += u_ter * smoothstep(0.62, 0.95, grime) * 0.14;
+    // 4. Apocalyptic Overgrown: Weathered pitted concrete + fissures + creeping perimeter moss + haze
+    float aggregate = fbm(p * 8.5);
+    float concrete = fbm(p * 3.1 + vec2(1.4, -0.7));
+    float crackField = abs(fbm(p * 4.2 + 0.3) - 0.5);
+    float crack = 1.0 - smoothstep(0.0, 0.032, crackField);
+    float borderWeight = smoothstep(0.24, 0.95, length(p));
+    float mossNoise = fbm(p * 4.6 + vec2(t * 0.02, -t * 0.015));
+    float mossMask = smoothstep(0.44, 0.72, mossNoise + borderWeight * 0.28 + crack * 0.22);
+
+    vec3 slab = mix(base, vec3(0.11, 0.13, 0.11), 0.35 + concrete * 0.35 + aggregate * 0.14);
+    slab = mix(slab, vec3(0.02, 0.03, 0.02), crack * 0.72);
+    vec3 mossCol = mix(vec3(0.19, 0.34, 0.07), u_hi * 0.68, smoothstep(0.45, 0.9, aggregate));
+    col = mix(slab, mossCol, mossMask * 0.64);
+    col += u_ter * smoothstep(0.62, 0.94, mossNoise) * 0.12;
   } else if (u_mode == 5) {
-    // 5. Liquid Mercury: Domain-warped fluid metal normals + studio chrome reflection
-    vec2 q = vec2(fbm(p * 2.4 + t * 0.18), fbm(p * 2.4 + vec2(5.2, 1.3) - t * 0.15));
-    float h = fbm(p * 3.0 + 2.2 * q + t * 0.12);
-    float hx = fbm((p + vec2(0.015, 0.0)) * 3.0 + 2.2 * q + t * 0.12);
-    float hy = fbm((p + vec2(0.0, 0.015)) * 3.0 + 2.2 * q + t * 0.12);
-    vec3 n = normalize(vec3((h - hx) * 14.0, (h - hy) * 14.0, 1.0));
-    vec3 lightDir = normalize(vec3(ptr.x * 1.5 + 0.35, ptr.y * 1.5 + 0.55, 0.85));
+    // 5. Liquid Mercury: Crisp studio horizon environment reflection over domain-warped liquid metal
+    vec2 q = vec2(fbm(p * 2.2 + t * 0.16), fbm(p * 2.2 + vec2(5.2, 1.3) - t * 0.14));
+    float h = fbm(p * 2.9 + 2.35 * q + t * 0.11);
+    float hx = fbm((p + vec2(0.012, 0.0)) * 2.9 + 2.35 * q + t * 0.11);
+    float hy = fbm((p + vec2(0.0, 0.012)) * 2.9 + 2.35 * q + t * 0.11);
+    vec3 n = normalize(vec3((h - hx) * 18.0, (h - hy) * 18.0, 1.0));
+    vec3 lightDir = normalize(vec3(ptr.x * 1.4 + 0.3, ptr.y * 1.4 + 0.6, 0.85));
     vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-    float diff = max(dot(n, lightDir), 0.0);
-    float spec = pow(max(dot(n, halfVec), 0.0), 28.0);
-    float fresnel = pow(1.0 - max(n.z, 0.0), 2.4);
-    float horizon = smoothstep(-0.18, 0.22, n.y + 0.18 * sin(n.x * 4.0 + t * 0.4));
-    vec3 chrome = mix(vec3(0.04, 0.05, 0.07), vec3(0.76, 0.82, 0.90), horizon * 0.48 + diff * 0.34);
-    col = mix(base, chrome, 0.65);
-    col += vec3(0.95, 0.98, 1.0) * spec * 0.62;
-    col += vec3(0.62, 0.72, 0.88) * fresnel * 0.25;
+
+    float reflY = reflect(vec3(0.0, 0.0, -1.0), n).y;
+    float skyBand = smoothstep(-0.08, 0.12, reflY + 0.12 * sin(n.x * 5.0 + t * 0.35));
+    float darkFloor = smoothstep(0.28, -0.35, reflY);
+    float spec = pow(max(dot(n, halfVec), 0.0), 46.0);
+    float fresnel = pow(1.0 - max(n.z, 0.0), 2.8);
+
+    vec3 envMetal = mix(vec3(0.05, 0.06, 0.08), vec3(0.84, 0.89, 0.95), skyBand * 0.72);
+    envMetal = mix(envMetal, vec3(0.02, 0.03, 0.04), darkFloor * 0.45);
+    col = mix(base, envMetal, 0.72);
+    col += vec3(0.98, 0.99, 1.0) * spec * 0.75;
+    col += vec3(0.72, 0.82, 0.96) * fresnel * 0.28;
   } else if (u_mode == 6) {
-    // 6. Bioluminescent Abyss: Volumetric underwater rays + sonar ring + plankton glow
-    float rayAngle = p.x * 3.4 - p.y * 1.2;
-    float rays = pow(0.5 + 0.5 * sin(rayAngle * 3.0 + t * 0.4 + fbm(p * 2.0) * 3.0), 4.0);
-    float rayFade = smoothstep(-0.7, 0.65, p.y);
-    float filaments = smoothstep(0.58, 0.88, fbm(p * 3.8 + vec2(0.0, -t * 0.22)));
-    float sonarPhase = fract(t * 0.22);
-    float sonarDist = length(p - ptr * 0.35);
-    float sonarRing = exp(-pow((sonarDist - sonarPhase * 1.35) * 26.0, 2.0)) * (1.0 - sonarPhase);
-    col = base + u_hi * rays * rayFade * 0.26;
-    col += u_ter * filaments * 0.24;
-    col += vec3(0.4, 1.0, 0.92) * sonarRing * 0.38;
+    // 6. Bioluminescent Abyss: Deep pelagic rays + pulsing Voronoi plankton cells + sonar sweep
+    float rayAngle = p.x * 3.1 - p.y * 1.1;
+    float rays = pow(0.5 + 0.5 * sin(rayAngle * 3.2 + t * 0.38 + fbm(p * 2.1) * 2.6), 4.0);
+    float depthFade = smoothstep(-0.65, 0.72, p.y);
+    vec3 cells = voronoiCell(p * 4.5 + vec2(0.0, -t * 0.09), t * 0.6);
+    float bioCore = exp(-cells.x * 7.5) * (0.55 + 0.45 * sin(t * 2.1 + cells.z * 18.0));
+    float filaments = smoothstep(0.60, 0.90, fbm(p * 4.2 + vec2(t * 0.05, -t * 0.18)));
+
+    float sonarPhase = fract(t * 0.20);
+    float sonarDist = length(p - ptr * 0.32);
+    float sonarRing = exp(-pow((sonarDist - sonarPhase * 1.35) * 28.0, 2.0)) * (1.0 - sonarPhase);
+
+    col = mix(base, vec3(0.01, 0.05, 0.09), smoothstep(0.45, -0.5, p.y) * 0.45);
+    col += u_hi * rays * depthFade * 0.26;
+    col += u_ter * filaments * 0.20;
+    col += mix(u_hi, vec3(0.45, 1.0, 0.92), 0.5) * bioCore * 0.34;
+    col += vec3(0.42, 1.0, 0.94) * sonarRing * 0.40;
   } else if (u_mode == 7) {
-    // 7. Sakura Twilight: Atmospheric Kyoto dusk wash + sumi-e mist & lantern bloom
-    float mist1 = fbm(vec2(p.x * 2.1 + t * 0.07, p.y * 3.2));
-    float horizonGlow = exp(-pow((uv.y - 0.72) * 3.2, 2.0));
-    float ptrBloom = exp(-dot(p - ptr * 0.5, p - ptr * 0.5) * 3.0);
+    // 7. Sakura Twilight: Kyoto ridge mist + indigo-plum dusk + warm lantern blossom glow
+    float ridge = 0.22 + 0.06 * sin(p.x * 3.2 + 0.6) + 0.04 * fbm(vec2(p.x * 5.0, 1.2));
+    float ridgeMask = 1.0 - smoothstep(ridge - 0.04, ridge + 0.04, uv.y);
+    float mist = fbm(vec2(p.x * 2.2 + t * 0.06, p.y * 3.4));
+    float horizonGlow = exp(-pow((uv.y - 0.38) * 3.0, 2.0));
+    float lanternGlow = exp(-dot(p - ptr * 0.45, p - ptr * 0.45) * 2.8);
+
     col = base;
-    col += u_hi * smoothstep(0.35, 0.85, mist1) * 0.22;
-    col += u_ter * horizonGlow * 0.22;
-    col += vec3(1.0, 0.72, 0.85) * ptrBloom * 0.16;
+    col += u_ter * horizonGlow * 0.24;
+    col = mix(col, vec3(0.08, 0.04, 0.11), ridgeMask * 0.42);
+    col += u_hi * smoothstep(0.36, 0.86, mist) * 0.20;
+    col += vec3(1.0, 0.76, 0.88) * lanternGlow * 0.18;
   } else if (u_mode == 8) {
-    // 8. Obsidian Magma: Voronoi basalt plates + incandescent molten fissures
-    vec2 vor = voronoiEdge(p * 3.8 + vec2(0.0, t * 0.025), t * 0.08);
-    float lavaHeat = 0.65 + 0.35 * sin(t * 1.4 + vor.x * 6.0 + fbm(p * 3.0) * 4.0);
-    float fissure = exp(-vor.y * 18.0);
-    float outerHeat = exp(-vor.y * 5.0);
-    float rockShade = fbm(p * 6.0);
-    col = mix(base, vec3(0.03, 0.02, 0.02), 0.35 + rockShade * 0.35);
-    col += u_hi * outerHeat * 0.45 * lavaHeat;
-    col += mix(u_hi, u_ter, fissure) * fissure * 1.15 * lavaHeat;
+    // 8. Obsidian Magma: Basalt plates + blackbody magma fissures (crimson -> orange -> incandescent yellow)
+    vec3 vor = voronoiCell(p * 3.6 + vec2(0.0, t * 0.02), t * 0.07);
+    float rockGrain = fbm(p * 7.5 + vor.z * 2.0);
+    float basaltSheen = pow(clamp(rockGrain, 0.0, 1.0), 3.0) * 0.12;
+    float heatPulse = 0.72 + 0.28 * sin(t * 1.45 + vor.z * 12.0 + fbm(p * 3.0) * 3.2);
+    float outerCrustGlow = exp(-vor.y * 5.5);
+    float coreFissure = exp(-vor.y * 22.0);
+
+    vec3 basalt = mix(base, vec3(0.025, 0.02, 0.02), 0.45 + rockGrain * 0.38) + vec3(0.14, 0.11, 0.10) * basaltSheen;
+    vec3 magmaHalo = vec3(0.76, 0.14, 0.03) * outerCrustGlow * 0.62;
+    vec3 magmaCore = mix(vec3(0.98, 0.42, 0.05), vec3(1.0, 0.93, 0.56), coreFissure) * coreFissure * 1.25;
+    col = basalt + (magmaHalo + magmaCore) * heatPulse;
   } else if (u_mode == 9) {
-    // 9. Holographic Prism: Thin-film spectral interference + crystal facets
-    float angle = atan(p.y - ptr.y * 0.4, p.x - ptr.x * 0.4);
-    float wave = fbm(p * 2.5 + t * 0.16) * 4.0 + length(p - ptr * 0.4) * 3.2 + angle * 0.5 - t * 0.45;
-    vec3 spectral = 0.5 + 0.5 * cos(wave + vec3(0.0, 2.094, 4.188));
-    vec2 vor = voronoiEdge(p * 3.4, t * 0.1);
-    float facet = 1.0 - smoothstep(0.0, 0.08, vor.y);
-    col = mix(base, spectral * 0.48, 0.34);
-    col += spectral * facet * 0.28;
+    // 9. Holographic Prism: Cut-gem Voronoi facets + Bragg thin-film spectral dispersion
+    vec3 vor = voronoiCell(p * 3.2, t * 0.08);
+    float facetEdge = 1.0 - smoothstep(0.0, 0.065, vor.y);
+    vec2 viewDelta = p - ptr * 0.42;
+    float facetPhase = vor.z * 6.2831 + dot(viewDelta, vec2(3.6, -2.4)) + fbm(p * 2.2 + t * 0.12) * 1.8 - t * 0.36;
+    vec3 bragg = 0.52 + 0.48 * cos(facetPhase + vec3(0.0, 2.094, 4.188));
+    float gemGlint = pow(clamp(dot(normalize(viewDelta + 0.001), vec2(cos(vor.z * 9.0), sin(vor.z * 9.0))), 0.0, 1.0), 6.0);
+
+    col = mix(base, bragg * 0.46, 0.36);
+    col += bragg * gemGlint * 0.22;
+    col += mix(bragg, vec3(1.0), 0.45) * facetEdge * 0.34;
   } else {
-    // 0. Standard / Glass & Elemental mesh drift
-    float w = fbm(p * 2.0 + vec2(t * 0.08, -t * 0.06));
+    // 0. Standard / Glass & Elemental atmospheric mesh drift
+    float w = fbm(p * 2.0 + vec2(t * 0.07, -t * 0.05));
     float ptrGlow = exp(-dot(p - ptr, p - ptr) * 2.8);
     col = mix(base, u_hi, w * 0.24);
     col += u_ter * smoothstep(0.45, 0.9, w) * 0.18;
@@ -217,7 +262,7 @@ void main() {
 }
 `;
 
-function resolveModeInt(
+export function resolveModeInt(
   materialVariant?: GlassMaterialVariant,
   effect?: ThemeEffect
 ): number {
@@ -262,12 +307,15 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
   ambientTertiary,
   frameIntervalMs,
   animate,
+  paused = false,
   flashRef,
   className = '',
   scoped = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const redrawRef = useRef<(() => void) | null>(null);
   const [supported, setSupported] = useState(true);
+  const [restoreSeq, setRestoreSeq] = useState(0);
 
   const propsRef = useRef({
     mode: resolveModeInt(materialVariant, effect),
@@ -277,6 +325,7 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     ter: rgbVec3(ambientTertiary),
     frameIntervalMs,
     animate,
+    paused,
   });
 
   propsRef.current = {
@@ -287,6 +336,7 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     ter: rgbVec3(ambientTertiary),
     frameIntervalMs,
     animate,
+    paused,
   };
 
   useEffect(() => {
@@ -322,12 +372,16 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     const vs = compileShader(gl.VERTEX_SHADER, VERT_SRC);
     const fs = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
     if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
       setSupported(false);
       return;
     }
 
     const prog = gl.createProgram();
     if (!prog) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
       setSupported(false);
       return;
     }
@@ -335,6 +389,9 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
       setSupported(false);
       return;
     }
@@ -363,12 +420,16 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     const locTer = gl.getUniformLocation(prog, 'u_ter');
 
     const pointer = { x: 0.5, y: 0.72, tx: 0.5, ty: 0.72 };
+    let isVisible = typeof document === 'undefined' ? true : !document.hidden;
+    let isIntersecting = true;
+    let contextLost = gl.isContextLost();
 
     const updateSize = () => {
       const parent = canvas.parentElement;
       const w = scoped && parent ? parent.clientWidth : window.innerWidth;
       const h = scoped && parent ? parent.clientHeight : window.innerHeight;
-      const dpr = scoped ? 1 : Math.min(window.devicePixelRatio || 1, 1.35);
+      const isNarrowViewport = window.innerWidth < 768;
+      const dpr = scoped || isNarrowViewport ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
       canvas.width = Math.max(1, Math.floor(w * dpr));
       canvas.height = Math.max(1, Math.floor(h * dpr));
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -393,15 +454,16 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     let animId = 0;
     let lastDraw = 0;
 
-    const draw = (nowMs: number) => {
+    const shouldRunLoop = () =>
+      propsRef.current.animate &&
+      !propsRef.current.paused &&
+      isVisible &&
+      isIntersecting &&
+      !contextLost;
+
+    const renderSingleFrame = (nowMs: number) => {
+      if (contextLost || gl.isContextLost()) return;
       const cfg = propsRef.current;
-      if (cfg.animate) {
-        animId = requestAnimationFrame(draw);
-        if (lastDraw !== 0 && nowMs - lastDraw < cfg.frameIntervalMs * 0.88) {
-          return;
-        }
-        lastDraw = nowMs;
-      }
 
       pointer.x += (pointer.tx - pointer.x) * 0.08;
       pointer.y += (pointer.ty - pointer.y) * 0.08;
@@ -419,23 +481,109 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     };
 
-    if (propsRef.current.animate) {
+    const draw = (nowMs: number) => {
+      if (!shouldRunLoop()) {
+        animId = 0;
+        return;
+      }
       animId = requestAnimationFrame(draw);
-    } else {
-      draw(1200);
-    }
+      const cfg = propsRef.current;
+      if (lastDraw !== 0 && nowMs - lastDraw < cfg.frameIntervalMs * 0.88) {
+        return;
+      }
+      lastDraw = nowMs;
+      renderSingleFrame(nowMs);
+    };
+
+    const syncLoopState = () => {
+      if (shouldRunLoop()) {
+        if (!animId) {
+          lastDraw = 0;
+          animId = requestAnimationFrame(draw);
+        }
+      } else {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+        if (!propsRef.current.animate && isVisible && !contextLost) {
+          renderSingleFrame(1200);
+        }
+      }
+    };
+
+    redrawRef.current = () => {
+      if (isVisible && !contextLost) {
+        renderSingleFrame(1200);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      isVisible = !document.hidden;
+      syncLoopState();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const io =
+      scoped && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              isIntersecting = entry ? entry.isIntersecting : true;
+              syncLoopState();
+            },
+            { threshold: 0.01 }
+          )
+        : null;
+    if (io) io.observe(canvas);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      setRestoreSeq((n) => n + 1);
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+    syncLoopState();
 
     return () => {
+      redrawRef.current = null;
       if (animId) cancelAnimationFrame(animId);
       if (ro) ro.disconnect();
+      if (io) io.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', updateSize);
       window.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, [scoped, animate, flashRef]);
+  }, [scoped, animate, paused, flashRef, restoreSeq]);
+
+  useEffect(() => {
+    if (!animate) {
+      redrawRef.current?.();
+    }
+  }, [
+    animate,
+    materialVariant,
+    effect,
+    ambientStart,
+    ambientEnd,
+    ambientHighlight,
+    ambientTertiary,
+  ]);
 
   if (!supported) return null;
 

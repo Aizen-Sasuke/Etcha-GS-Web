@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   AnimationRefreshRate,
@@ -255,6 +255,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       root.classList.remove('dark');
     }
 
+    root.dataset.themeScope = 'live';
     root.dataset.glassMode = computed.effectiveGlassMode;
     root.dataset.glassMaterial = theme.materialVariant ?? 'none';
     root.dataset.aizenStyle =
@@ -364,6 +365,11 @@ export const PreviewThemeProvider: React.FC<PreviewThemeProviderProps> = ({
   className = '',
   children,
 }) => {
+  const previewRootRef = useRef<HTMLDivElement | null>(null);
+  const pointerRafRef = useRef<number>(0);
+  const pointerLastEmitRef = useRef<number>(0);
+  const latestPointerRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.28 });
+
   const normalizedHz = normalizeRefreshRate(refreshRate);
   const frameIntervalMs = useMemo(() => getFrameIntervalMs(normalizedHz), [normalizedHz]);
   const springConfig = useMemo(() => getSpringConfig(normalizedHz), [normalizedHz]);
@@ -372,6 +378,51 @@ export const PreviewThemeProvider: React.FC<PreviewThemeProviderProps> = ({
     () => computeThemeStyleBundle(theme, fontKey, glassRenderMode, normalizedHz),
     [theme, fontKey, glassRenderMode, normalizedHz]
   );
+
+  useEffect(() => {
+    return () => {
+      if (pointerRafRef.current) {
+        cancelAnimationFrame(pointerRafRef.current);
+      }
+    };
+  }, []);
+
+  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = previewRootRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    latestPointerRef.current = {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+
+    if (!pointerRafRef.current) {
+      const flush = (now: number) => {
+        pointerRafRef.current = 0;
+        if (
+          pointerLastEmitRef.current !== 0 &&
+          now - pointerLastEmitRef.current < frameIntervalMs * 0.85
+        ) {
+          pointerRafRef.current = requestAnimationFrame(flush);
+          return;
+        }
+        pointerLastEmitRef.current = now;
+        const target = previewRootRef.current;
+        if (!target) return;
+        target.style.setProperty(
+          '--pointer-x',
+          `${(latestPointerRef.current.x * 100).toFixed(1)}%`
+        );
+        target.style.setProperty(
+          '--pointer-y',
+          `${(latestPointerRef.current.y * 100).toFixed(1)}%`
+        );
+      };
+      pointerRafRef.current = requestAnimationFrame(flush);
+    }
+  };
 
   const value: ThemeContextValue = {
     theme,
@@ -394,19 +445,24 @@ export const PreviewThemeProvider: React.FC<PreviewThemeProviderProps> = ({
   return (
     <ThemeContext.Provider value={value}>
       <div
+        ref={previewRootRef}
         data-theme-scope="preview"
         data-glass-mode={computed.effectiveGlassMode}
         data-glass-material={theme.materialVariant ?? 'none'}
         data-aizen-style={theme.category === 'aizens_touch' ? theme.id : 'standard'}
         data-refraction={isChromiumEngine() ? 'true' : 'false'}
         data-refresh-hz={normalizedHz}
-        className={className}
+        onPointerMove={handlePreviewPointerMove}
+        className={`${theme.isDark ? 'dark ' : ''}${className}`.trim()}
         style={{
           ...(computed.cssVars as React.CSSProperties),
+          '--storm-flash': '0',
+          '--pointer-x': '50%',
+          '--pointer-y': '28%',
           backgroundColor: theme.background,
           color: theme.textPrimary,
           fontFamily: computed.fontCss,
-        }}
+        } as React.CSSProperties}
       >
         {children}
       </div>

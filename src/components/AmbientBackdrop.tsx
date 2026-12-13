@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../theme/ThemeProvider';
 import { rgba } from '../theme/contrast';
 import { AIZEN_PACK_ASSETS } from '../theme/packAssets';
@@ -7,11 +7,13 @@ import { WebGLMaterialCanvas } from './WebGLMaterialCanvas';
 interface AmbientBackdropProps {
   ambientMotionEnabled: boolean;
   scoped?: boolean;
+  paused?: boolean;
 }
 
 export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
   ambientMotionEnabled,
   scoped = false,
+  paused = false,
 }) => {
   const {
     theme,
@@ -24,16 +26,29 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flashRef = useRef<number>(0);
+  const [prefersReduced, setPrefersReduced] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setPrefersReduced(e.matches);
+    setPrefersReduced(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const effect = theme.effect ?? 'none';
   const isAizenTouch = theme.category === 'aizens_touch';
   const packAsset = AIZEN_PACK_ASSETS[theme.id];
 
-  const prefersReduced =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const shouldAnimate = (ambientMotionEnabled || isAizenTouch) && !prefersReduced;
-  const useWebGL = (theme.isGlass || isAizenTouch || effect !== 'none') && !prefersReduced;
+  const useWebGL = theme.isGlass || isAizenTouch || effect !== 'none';
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -48,10 +63,12 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
     let animId = 0;
     let width = 0;
     let height = 0;
+    let isVisible = typeof document !== 'undefined' ? !document.hidden : true;
+    let isInViewport = true;
 
     const resize = () => {
       const parent = canvas.parentElement;
-      const dpr = scoped ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = scoped ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
       width = scoped && parent ? parent.clientWidth : window.innerWidth;
       height = scoped && parent ? parent.clientHeight : window.innerHeight;
       canvas.width = Math.max(1, Math.floor(width * dpr));
@@ -485,16 +502,58 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.fill();
         });
       }
+      if (shouldAnimate && !paused && isVisible && isInViewport) {
+        animId = requestAnimationFrame(renderFrame);
+      } else {
+        animId = 0;
+      }
     };
 
-    if (shouldAnimate) {
+    const scheduleIfActive = () => {
+      if (shouldAnimate && !paused && isVisible && isInViewport) {
+        if (!animId) {
+          lastRenderTime = 0;
+          animId = requestAnimationFrame(renderFrame);
+        }
+      } else if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      isVisible = typeof document !== 'undefined' ? !document.hidden : true;
+      scheduleIfActive();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    let io: IntersectionObserver | null = null;
+    if (scoped && typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          isInViewport = entries.some((entry) => entry.isIntersecting);
+          scheduleIfActive();
+        },
+        { threshold: 0.01 }
+      );
+      io.observe(canvas);
+    }
+
+    if (shouldAnimate && !paused && isVisible && isInViewport) {
       animId = requestAnimationFrame(renderFrame);
     } else {
+      // Always render one crisp static frame even when paused or reduced-motion
       renderFrame(0);
     }
 
     return () => {
       if (ro) ro.disconnect();
+      if (io) io.disconnect();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       window.removeEventListener('resize', resize);
       if (animId) cancelAnimationFrame(animId);
       flashRef.current = 0;
@@ -506,6 +565,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
   }, [
     effect,
     shouldAnimate,
+    paused,
     scoped,
     frameIntervalMs,
     packAsset?.iconSvg,
@@ -537,6 +597,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ambientTertiary={ambientTertiary}
           frameIntervalMs={frameIntervalMs}
           animate={shouldAnimate}
+          paused={paused}
           flashRef={flashRef}
           scoped={scoped}
           className="absolute inset-0 opacity-95"
@@ -546,7 +607,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
       {/* Atmospheric Mesh Fallback / Accent Glaze */}
       <div
         className={`absolute -inset-[12%] ${
-          shouldAnimate ? 'ambient-drift-active' : ''
+          shouldAnimate && !paused ? 'ambient-drift-active' : ''
         }`}
         style={{
           backgroundImage: `
