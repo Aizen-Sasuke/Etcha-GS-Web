@@ -1,19 +1,14 @@
-import { initializeApp, getApps } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
 import { BackupPayload } from '../types/etcha';
+import { firebaseAuth } from './firebaseClient';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 export const CLOUD_BACKUP_FILENAME = 'etcha-cloud-backup.json';
-
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 for (const scope of DRIVE_SCOPES) {
@@ -32,11 +27,18 @@ export interface DriveBackupFile {
   size?: string;
 }
 
+export interface DriveFetchOptions {
+  timeoutMs?: number;
+  maxRetries?: number;
+  retryDelayMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
 export function initDriveAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: (user: User | null) => void
 ): () => void {
-  return onAuthStateChanged(auth, (user: User | null) => {
+  return onAuthStateChanged(firebaseAuth, (user: User | null) => {
     if (user) {
       if (cachedAccessToken) {
         onAuthSuccess?.(user, cachedAccessToken);
@@ -57,7 +59,7 @@ export async function googleSignIn(): Promise<{
 }> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(firebaseAuth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Failed to obtain Google Drive access token.');
@@ -74,12 +76,12 @@ export function getAccessToken(): string | null {
 }
 
 export function getCurrentFirebaseUser(): User | null {
-  return auth.currentUser;
+  return firebaseAuth.currentUser;
 }
 
 export async function logoutGoogle(): Promise<void> {
   cachedAccessToken = null;
-  await auth.signOut();
+  await firebaseAuth.signOut();
 }
 
 function clearTokenIfUnauthorized(status: number) {
@@ -88,26 +90,125 @@ function clearTokenIfUnauthorized(status: number) {
   }
 }
 
+export function formatDriveErrorMessage(
+  actionLabel: string,
+  status: number,
+  bodyText: string
+): string {
+  let detail = bodyText;
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: { message?: string; status?: string };
+    };
+    if (parsed?.error?.message) {
+      detail = parsed.error.message;
+    }
+  } catch {
+    // keep raw text fallback
+  }
+
+  if (status === 401) {
+    return `Google Drive authorization expired (401). Reconnect Google Drive to continue.`;
+  }
+  if (status === 403) {
+    return `Google Drive access denied (403): ${detail || 'Check Drive permissions.'}`;
+  }
+  if (status === 404) {
+    return `Drive backup file was not found (404). Refresh the list and try again.`;
+  }
+  if (status === 429) {
+    return `Google Drive rate limit reached (429). Please wait a moment and retry.`;
+  }
+  return `${actionLabel} (${status}): ${detail || 'Unexpected Drive response.'}`;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchDriveWithRetry(
+  url: string,
+  init: RequestInit,
+  actionLabel: string,
+  options?: DriveFetchOptions
+): Promise<Response> {
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? 15000;
+  const maxRetries = options?.maxRetries ?? 2;
+  const baseDelayMs = options?.retryDelayMs ?? 600;
+
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(url, {
+        ...init,
+        signal: controller.signal,
+      });
+      clearTokenIfUnauthorized(res.status);
+
+      if (res.ok) {
+        return res;
+      }
+
+      if (isRetryableStatus(res.status) && attempt < maxRetries) {
+        await sleep(baseDelayMs * Math.pow(2, attempt));
+        continue;
+      }
+
+      const errText = await res.text().catch(() => '');
+      throw new Error(formatDriveErrorMessage(actionLabel, res.status, errText));
+    } catch (err) {
+      const isAbort =
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted'));
+      const isHttpThrown =
+        err instanceof Error && /\(\d{3}\)/.test(err.message);
+      if (isHttpThrown) {
+        throw err;
+      }
+      lastErr = isAbort
+        ? new Error(`${actionLabel} timed out. Check your internet connection and retry.`)
+        : err;
+      if (attempt < maxRetries) {
+        await sleep(baseDelayMs * Math.pow(2, attempt));
+        continue;
+      }
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error(`${actionLabel} failed due to a network error.`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error(`${actionLabel} failed.`);
+}
+
 export async function listDriveBackups(
-  accessToken: string
+  accessToken: string,
+  options?: DriveFetchOptions
 ): Promise<DriveBackupFile[]> {
   const query = encodeURIComponent(
     "trashed = false and mimeType = 'application/json' and (name contains 'etcha' or name contains 'Etcha')"
   );
   const fields = encodeURIComponent('files(id,name,modifiedTime,size)');
-  const res = await fetch(
+  const res = await fetchDriveWithRetry(
     `https://www.googleapis.com/drive/v3/files?q=${query}&spaces=drive&orderBy=modifiedTime desc&pageSize=20&fields=${fields}`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google Drive list failed',
+    options
   );
-  clearTokenIfUnauthorized(res.status);
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Google Drive list failed (${res.status}): ${errText}`);
-  }
   const data = (await res.json()) as { files?: DriveBackupFile[] };
   return data.files ?? [];
 }
@@ -115,12 +216,14 @@ export async function listDriveBackups(
 export async function uploadDriveBackup(
   accessToken: string,
   payload: BackupPayload,
-  existingFileId?: string
+  existingFileId?: string,
+  options?: DriveFetchOptions & { fileName?: string }
 ): Promise<DriveBackupFile> {
+  const fileName = options?.fileName || CLOUD_BACKUP_FILENAME;
   const metadata = existingFileId
-    ? { name: CLOUD_BACKUP_FILENAME }
+    ? { name: fileName }
     : {
-        name: CLOUD_BACKUP_FILENAME,
+        name: fileName,
         mimeType: 'application/json',
         description: 'Etcha Habit & Routine Tracker cross-device backup (v3)',
       };
@@ -141,59 +244,54 @@ export async function uploadDriveBackup(
       )}?uploadType=multipart&fields=id,name,modifiedTime,size`
     : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size`;
 
-  const res = await fetch(url, {
-    method: existingFileId ? 'PATCH' : 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': `multipart/related; boundary=${boundary}`,
+  const res = await fetchDriveWithRetry(
+    url,
+    {
+      method: existingFileId ? 'PATCH' : 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
     },
-    body,
-  });
-
-  clearTokenIfUnauthorized(res.status);
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Google Drive upload failed (${res.status}): ${errText}`);
-  }
+    'Google Drive upload failed',
+    options
+  );
   return (await res.json()) as DriveBackupFile;
 }
 
 export async function downloadDriveBackup(
   accessToken: string,
-  fileId: string
+  fileId: string,
+  options?: DriveFetchOptions
 ): Promise<string> {
-  const res = await fetch(
+  const res = await fetchDriveWithRetry(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google Drive download failed',
+    options
   );
-  clearTokenIfUnauthorized(res.status);
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Google Drive download failed (${res.status}): ${errText}`);
-  }
   return await res.text();
 }
 
 export async function deleteDriveBackup(
   accessToken: string,
-  fileId: string
+  fileId: string,
+  options?: DriveFetchOptions
 ): Promise<void> {
-  const res = await fetch(
+  await fetchDriveWithRetry(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
     {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google Drive delete failed',
+    options
   );
-  clearTokenIfUnauthorized(res.status);
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Google Drive delete failed (${res.status}): ${errText}`);
-  }
 }

@@ -1,0 +1,303 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateString(ds) {
+      return ds is string && ds.size() == 10 && ds.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalDate(val) {
+      return val == null || (val is string && val.size() <= 16);
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasUserRoot(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity Validators (Pillar 2: Validation Blueprints)
+    function isValidUserSyncProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'deviceId', 'lastSyncAt', 'appVersion', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'email', 'displayName', 'deviceId', 'lastSyncAt', 'appVersion', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 320))
+        && (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120))
+        && isValidId(data.deviceId)
+        && (data.lastSyncAt is int || data.lastSyncAt is float) && data.lastSyncAt >= 0
+        && (data.appVersion is int || data.appVersion is float) && data.appVersion >= 1 && data.appVersion <= 100
+        && data.createdAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidPausedRanges(ranges) {
+      return ranges is list
+        && ranges.size() <= 500
+        && (
+          ranges.size() == 0
+          || (
+            ranges[0] is map
+            && ranges[0].keys().hasAll(['start', 'end'])
+            && ranges[0].keys().hasOnly(['start', 'end'])
+            && isValidDateString(ranges[0].start)
+            && isValidDateString(ranges[0].end)
+          )
+        );
+    }
+
+    function isValidPausedDates(dates) {
+      return dates is list
+        && dates.size() <= 1000
+        && (dates.size() == 0 || isValidDateString(dates[0]));
+    }
+
+    function isValidCloudTracker(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'title', 'icon', 'sortOrder', 'type', 'frequencyType',
+          'targetDays', 'targetCount', 'timeOfDay', 'weeklyTarget', 'isArchived',
+          'reminderEnabled', 'reminderTime', 'defaultFocusMinutes', 'deleted',
+          'updatedAt', 'deviceId', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'title', 'icon', 'sortOrder', 'accentColor', 'type',
+          'frequencyType', 'targetDays', 'targetCount', 'timeOfDay', 'weeklyTarget',
+          'isArchived', 'reminderEnabled', 'reminderTime', 'pausedUntilDate',
+          'pausedFromDate', 'pausedRanges', 'pausedDates', 'createdDate',
+          'defaultFocusMinutes', 'deleted', 'deletedAt', 'updatedAt', 'deviceId',
+          'createdAt', 'serverUpdatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 32
+        && (data.sortOrder is int || data.sortOrder is float) && data.sortOrder >= 0 && data.sortOrder <= 100000
+        && (!('accentColor' in data) || data.accentColor == null || (data.accentColor is string && data.accentColor.size() <= 32))
+        && data.type in ['good', 'misc', 'bad']
+        && data.frequencyType in ['daily', 'weekdays', 'custom_days', 'weekly_quota']
+        && data.targetDays is string && data.targetDays.size() <= 64
+        && (data.targetCount is int || data.targetCount is float) && data.targetCount >= 1 && data.targetCount <= 1000
+        && data.timeOfDay in ['anytime', 'morning', 'afternoon', 'evening']
+        && (data.weeklyTarget is int || data.weeklyTarget is float) && data.weeklyTarget >= 0 && data.weeklyTarget <= 7
+        && data.isArchived is bool
+        && data.reminderEnabled is bool
+        && data.reminderTime is string && data.reminderTime.size() <= 16
+        && (!('pausedUntilDate' in data) || isValidOptionalDate(data.pausedUntilDate))
+        && (!('pausedFromDate' in data) || isValidOptionalDate(data.pausedFromDate))
+        && (!('pausedRanges' in data) || data.pausedRanges == null || isValidPausedRanges(data.pausedRanges))
+        && (!('pausedDates' in data) || data.pausedDates == null || isValidPausedDates(data.pausedDates))
+        && (!('createdDate' in data) || isValidOptionalDate(data.createdDate))
+        && (data.defaultFocusMinutes is int || data.defaultFocusMinutes is float)
+        && data.defaultFocusMinutes >= 5 && data.defaultFocusMinutes <= 180
+        && data.deleted is bool
+        && (!('deletedAt' in data) || data.deletedAt == null || ((data.deletedAt is int || data.deletedAt is float) && data.deletedAt >= 0))
+        && (data.updatedAt is int || data.updatedAt is float) && data.updatedAt >= 0
+        && isValidId(data.deviceId)
+        && data.createdAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidCloudEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'trackerId', 'dateString', 'count', 'timestamp',
+          'deleted', 'updatedAt', 'deviceId', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'trackerId', 'dateString', 'count', 'timestamp', 'notes',
+          'deleted', 'deletedAt', 'updatedAt', 'deviceId', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.trackerId is string && data.trackerId.size() >= 1 && data.trackerId.size() <= 128
+        && isValidDateString(data.dateString)
+        && (data.count is int || data.count is float) && data.count >= 0 && data.count <= 10000
+        && (data.timestamp is int || data.timestamp is float) && data.timestamp >= 0
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 20000))
+        && data.deleted is bool
+        && (!('deletedAt' in data) || data.deletedAt == null || ((data.deletedAt is int || data.deletedAt is float) && data.deletedAt >= 0))
+        && (data.updatedAt is int || data.updatedAt is float) && data.updatedAt >= 0
+        && isValidId(data.deviceId)
+        && data.createdAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidCloudPreference(data, userId, prefKey) {
+      return data.keys().hasAll([
+          'ownerId', 'key', 'value', 'deleted', 'updatedAt', 'deviceId', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'key', 'value', 'deleted', 'deletedAt', 'updatedAt', 'deviceId', 'createdAt', 'serverUpdatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.key is string && data.key == prefKey && isValidId(data.key)
+        && data.value is string && data.value.size() <= 5000
+        && data.deleted is bool
+        && (!('deletedAt' in data) || data.deletedAt == null || ((data.deletedAt is int || data.deletedAt is float) && data.deletedAt >= 0))
+        && (data.updatedAt is int || data.updatedAt is float) && data.updatedAt >= 0
+        && isValidId(data.deviceId)
+        && data.createdAt is timestamp
+        && data.serverUpdatedAt is timestamp;
+    }
+
+    // User root profile (PII-isolated, owner-only)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserSyncProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().serverUpdatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserSyncProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().serverUpdatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'deviceId', 'lastSyncAt', 'appVersion', 'serverUpdatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+      // User trackers subcollection
+      match /trackers/{trackerId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(trackerId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(trackerId)
+          && isValidCloudTracker(incoming(), userId)
+          && hasUserRoot(userId)
+          && incoming().createdAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(trackerId)
+          && isValidCloudTracker(incoming(), userId)
+          && hasUserRoot(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().serverUpdatedAt == request.time
+          && (
+            // Action: Edit habit settings/metadata/pause state
+            (incoming().deleted == false
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'icon', 'sortOrder', 'accentColor', 'type', 'frequencyType',
+                'targetDays', 'targetCount', 'timeOfDay', 'weeklyTarget', 'isArchived',
+                'reminderEnabled', 'reminderTime', 'pausedUntilDate', 'pausedFromDate',
+                'pausedRanges', 'pausedDates', 'createdDate', 'defaultFocusMinutes',
+                'deleted', 'deletedAt', 'updatedAt', 'deviceId', 'serverUpdatedAt'
+              ]))
+            ||
+            // Action: Soft-delete tombstone
+            (incoming().deleted == true
+              && incoming().deletedAt != null
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'deleted', 'deletedAt', 'updatedAt', 'deviceId', 'serverUpdatedAt'
+              ]))
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(trackerId) && existing().ownerId == request.auth.uid;
+      }
+
+      // User entries subcollection
+      match /entries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidCloudEntry(incoming(), userId)
+          && hasUserRoot(userId)
+          && incoming().createdAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidCloudEntry(incoming(), userId)
+          && hasUserRoot(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().trackerId == existing().trackerId
+          && incoming().dateString == existing().dateString
+          && incoming().createdAt == existing().createdAt
+          && incoming().serverUpdatedAt == request.time
+          && (
+            // Action: Update check-in count or notes
+            (incoming().deleted == false
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'count', 'timestamp', 'notes', 'deleted', 'deletedAt',
+                'updatedAt', 'deviceId', 'serverUpdatedAt'
+              ]))
+            ||
+            // Action: Soft-delete entry tombstone
+            (incoming().deleted == true
+              && incoming().deletedAt != null
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'count', 'timestamp', 'notes', 'deleted', 'deletedAt', 'updatedAt',
+                'deviceId', 'serverUpdatedAt'
+              ]))
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && existing().ownerId == request.auth.uid;
+      }
+
+      // User preferences subcollection
+      match /preferences/{prefKey} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(prefKey);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(prefKey)
+          && isValidCloudPreference(incoming(), userId, prefKey)
+          && hasUserRoot(userId)
+          && incoming().createdAt == request.time
+          && incoming().serverUpdatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(prefKey)
+          && isValidCloudPreference(incoming(), userId, prefKey)
+          && hasUserRoot(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().key == existing().key
+          && incoming().createdAt == existing().createdAt
+          && incoming().serverUpdatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'value', 'deleted', 'deletedAt', 'updatedAt', 'deviceId', 'serverUpdatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(prefKey) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

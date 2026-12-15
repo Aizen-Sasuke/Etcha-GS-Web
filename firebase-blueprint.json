@@ -1,0 +1,337 @@
+{
+  "entities": {
+    "UserSyncProfile": {
+      "title": "UserSyncProfile",
+      "description": "Root sync metadata document isolating a user's cloud habit workspace and tracking sync history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastSyncAt": {
+          "type": "number"
+        },
+        "appVersion": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "lastSyncAt",
+        "appVersion",
+        "createdAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "CloudTracker": {
+      "title": "CloudTracker",
+      "description": "Synchronized habit tracker metadata, schedule, pause records, and soft-delete tombstone.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "type": {
+          "type": "string",
+          "enum": ["good", "misc", "bad"]
+        },
+        "frequencyType": {
+          "type": "string",
+          "enum": ["daily", "weekdays", "custom_days", "weekly_quota"]
+        },
+        "targetDays": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "targetCount": {
+          "type": "number"
+        },
+        "timeOfDay": {
+          "type": "string",
+          "enum": ["anytime", "morning", "afternoon", "evening"]
+        },
+        "weeklyTarget": {
+          "type": "number"
+        },
+        "isArchived": {
+          "type": "boolean"
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "pausedUntilDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "pausedFromDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "pausedRanges": {
+          "type": "array"
+        },
+        "pausedDates": {
+          "type": "array"
+        },
+        "createdDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "defaultFocusMinutes": {
+          "type": "number"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "title",
+        "icon",
+        "sortOrder",
+        "type",
+        "frequencyType",
+        "targetDays",
+        "targetCount",
+        "timeOfDay",
+        "weeklyTarget",
+        "isArchived",
+        "reminderEnabled",
+        "reminderTime",
+        "defaultFocusMinutes",
+        "deleted",
+        "updatedAt",
+        "deviceId",
+        "createdAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "CloudEntry": {
+      "title": "CloudEntry",
+      "description": "Synchronized daily habit check-in count, mood/journal reflection, and soft-delete tombstone.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "dateString": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "count": {
+          "type": "number"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "trackerId",
+        "dateString",
+        "count",
+        "timestamp",
+        "deleted",
+        "updatedAt",
+        "deviceId",
+        "createdAt",
+        "serverUpdatedAt"
+      ]
+    },
+    "CloudPreference": {
+      "title": "CloudPreference",
+      "description": "Synchronized per-user preference record with conflict timestamp and device origin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "deletedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "key",
+        "value",
+        "deleted",
+        "updatedAt",
+        "deviceId",
+        "createdAt",
+        "serverUpdatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSyncProfile"
+      },
+      "description": "Root user sync profile document gating access to all user-owned habit collections."
+    },
+    "/users/{userId}/trackers/{trackerId}": {
+      "schema": {
+        "$ref": "#/entities/CloudTracker"
+      },
+      "description": "User-isolated collection of habit trackers and deletion tombstones."
+    },
+    "/users/{userId}/entries/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/CloudEntry"
+      },
+      "description": "User-isolated collection of daily habit entries, notes, and deletion tombstones."
+    },
+    "/users/{userId}/preferences/{prefKey}": {
+      "schema": {
+        "$ref": "#/entities/CloudPreference"
+      },
+      "description": "User-isolated collection of synced app preferences."
+    }
+  }
+}

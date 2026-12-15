@@ -127,6 +127,8 @@ export interface Tracker {
   pausedDates?: string[];
   createdDate?: string | null; // "YYYY-MM-DD"
   defaultFocusMinutes: number; // 5..180
+  updatedAt?: number;
+  deviceId?: string;
 }
 
 export interface HabitEntry {
@@ -136,6 +138,8 @@ export interface HabitEntry {
   timestamp: number;
   notes: string | null;
   trackerId: string;
+  updatedAt?: number;
+  deviceId?: string;
 }
 
 export interface PreferencesMap {
@@ -207,7 +211,88 @@ export interface ParsedBackupPreview {
   trackerCount: number;
   entryCount: number;
   preferenceCount: number;
+  warnings?: string[];
+  skippedTrackers?: number;
+  skippedEntries?: number;
+  checksum?: string;
   payload: BackupPayload;
+}
+
+export type SyncEntityType = 'tracker' | 'entry' | 'preference';
+
+export interface SyncQueueItem {
+  opKey: string;
+  entityType: SyncEntityType;
+  entityId: string;
+  action: 'upsert' | 'delete';
+  updatedAt: number;
+  deviceId: string;
+  retryCount: number;
+  nextRetryAt: number;
+  lastError: string | null;
+  ownerUid: string | null;
+}
+
+export interface SyncTombstone {
+  key: string; // `${entityType}:${entityId}`
+  entityType: SyncEntityType;
+  entityId: string;
+  deletedAt: number;
+  updatedAt: number;
+  deviceId: string;
+}
+
+export interface SyncBaselineRecord {
+  key: string; // `${entityType}:${entityId}`
+  entityType: SyncEntityType;
+  entityId: string;
+  ownerUid: string;
+  lastSyncedUpdatedAt: number;
+  deleted: boolean;
+  snapshotJson: string;
+}
+
+export interface SyncConflict {
+  id: string; // `${entityType}:${entityId}`
+  entityType: 'tracker' | 'entry';
+  entityId: string;
+  title: string;
+  reason: string;
+  localUpdatedAt: number;
+  remoteUpdatedAt: number;
+  localDeleted: boolean;
+  remoteDeleted: boolean;
+  localData: Tracker | HabitEntry | null;
+  remoteData: Tracker | HabitEntry | null;
+  detectedAt: number;
+}
+
+export type SyncStatusState =
+  | 'signed_out'
+  | 'idle'
+  | 'syncing'
+  | 'synced'
+  | 'offline_queued'
+  | 'error'
+  | 'conflict'
+  | 'account_mismatch';
+
+export interface SyncStatusSnapshot {
+  state: SyncStatusState;
+  uid: string | null;
+  email: string | null;
+  displayName: string | null;
+  isOnline: boolean;
+  pendingCount: number;
+  conflictCount: number;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  accountMismatch: {
+    previousUid: string;
+    previousEmail: string | null;
+    incomingUid: string;
+    incomingEmail: string | null;
+  } | null;
 }
 
 export type MainTab = 'home' | 'analytics' | 'history' | 'settings';

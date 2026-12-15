@@ -1,11 +1,13 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Cloud,
   Download,
   FileSpreadsheet,
   History,
   Plus,
   RotateCcw,
+  ShieldAlert,
   Trash2,
   Upload,
   X,
@@ -58,6 +60,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   const [importPreview, setImportPreview] = useState<ParsedBackupPreview | null>(
     null
   );
+  const [confirmReplaceImport, setConfirmReplaceImport] = useState(false);
+  const [confirmRestoreSnap, setConfirmRestoreSnap] = useState<LocalSnapshot | null>(
+    null
+  );
+  const [isBusy, setIsBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -72,17 +79,26 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   const handleExportJson = async () => {
-    const payload = await buildBackupPayload();
-    const stamp = new Date().toISOString().slice(0, 10);
-    downloadFile(
-      JSON.stringify(payload, null, 2),
-      `etcha-backup-${stamp}.json`,
-      'application/json'
-    );
-    setStatusMessage('Exported EtchaHabitBackup v3 JSON.');
+    setImportError(null);
+    setStatusMessage(null);
+    try {
+      const payload = await buildBackupPayload();
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadFile(
+        JSON.stringify(payload, null, 2),
+        `etcha-backup-${stamp}.json`,
+        'application/json'
+      );
+      setStatusMessage('Exported EtchaHabitBackup v3 JSON.');
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Unable to export JSON backup.'
+      );
+    }
   };
 
   const handleExportCsv = (allHabits: boolean) => {
+    setImportError(null);
     const csv = buildCsvExport(
       trackers,
       entries,
@@ -101,6 +117,8 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setImportError(null);
+    setStatusMessage(null);
+    setConfirmReplaceImport(false);
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -108,6 +126,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       const parsed = parseBackupJson(text);
       setImportPreview(parsed);
     } catch (err) {
+      setImportPreview(null);
       setImportError(
         err instanceof Error ? err.message : 'Unable to parse backup JSON.'
       );
@@ -116,12 +135,46 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   const handleConfirmImport = async (mode: 'merge' | 'replace') => {
-    if (!importPreview) return;
-    await onApplyImport(importPreview, mode);
-    setStatusMessage(
-      `Imported ${importPreview.trackerCount} habits & ${importPreview.entryCount} entries (${mode}).`
-    );
-    setImportPreview(null);
+    if (!importPreview || isBusy) return;
+    setImportError(null);
+    setStatusMessage(null);
+    setIsBusy(true);
+    try {
+      await onApplyImport(importPreview, mode);
+      setStatusMessage(
+        mode === 'replace'
+          ? `Restored ${importPreview.trackerCount} habits & ${importPreview.entryCount} entries (safety restore point saved first).`
+          : `Merged ${importPreview.trackerCount} habits & ${importPreview.entryCount} entries cleanly.`
+      );
+      setImportPreview(null);
+      setConfirmReplaceImport(false);
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Failed to apply backup import.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleExecuteRestoreSnapshot = async (snap: LocalSnapshot) => {
+    if (isBusy) return;
+    setImportError(null);
+    setStatusMessage(null);
+    setIsBusy(true);
+    try {
+      await onRestoreSnapshot(snap);
+      setConfirmRestoreSnap(null);
+      setStatusMessage(
+        `Restored snapshot "${snap.name}" (safety backup created beforehand).`
+      );
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Failed to restore snapshot.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   return (
@@ -166,7 +219,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           )}
 
           {importError && (
-            <div className="rounded-2xl bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-500">
+            <div
+              role="alert"
+              className="rounded-2xl bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-500"
+            >
               {importError}
             </div>
           )}
@@ -179,7 +235,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   Confirm Backup Import
                 </h3>
                 <button
-                  onClick={() => setImportPreview(null)}
+                  onClick={() => {
+                    setImportPreview(null);
+                    setConfirmReplaceImport(false);
+                  }}
+                  disabled={isBusy}
                   className="text-xs font-semibold"
                   style={{ color: theme.textSecondary }}
                 >
@@ -192,6 +252,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   <p className="font-bold" style={{ color: theme.textPrimary }}>
                     {importPreview.formatLabel}
                   </p>
+                  {importPreview.checksum && (
+                    <p className="text-[11px] font-mono" style={{ color: theme.textSecondary }}>
+                      Checksum: {importPreview.checksum}
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-xl p-2.5 glass-subtle">
                   <span style={{ color: theme.textSecondary }}>Contents</span>
@@ -206,21 +271,63 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   Note: This backup file itself contains 0 habit log entries (only settings/habits).
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => void handleConfirmImport('merge')}
-                  className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold"
-                  style={{ backgroundColor: theme.primary, color: onPrimary }}
-                >
-                  Merge Into Existing
-                </button>
-                <button
-                  onClick={() => void handleConfirmImport('replace')}
-                  className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold glass-subtle text-red-500"
-                >
-                  Replace All Data
-                </button>
-              </div>
+              {importPreview.warnings && importPreview.warnings.length > 0 && (
+                <div className="rounded-xl bg-amber-500/12 p-3 text-xs text-amber-600 dark:text-amber-400 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Validation Notes</span>
+                  </div>
+                  {importPreview.warnings.map((w, i) => (
+                    <p key={i}>• {w}</p>
+                  ))}
+                </div>
+              )}
+
+              {!confirmReplaceImport ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void handleConfirmImport('merge')}
+                    disabled={isBusy}
+                    className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold"
+                    style={{ backgroundColor: theme.primary, color: onPrimary }}
+                  >
+                    {isBusy ? 'Importing...' : 'Merge Into Existing'}
+                  </button>
+                  <button
+                    onClick={() => setConfirmReplaceImport(true)}
+                    disabled={isBusy}
+                    className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold glass-subtle text-red-500"
+                  >
+                    Replace All Data...
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
+                    <p className="text-xs leading-relaxed" style={{ color: theme.textPrimary }}>
+                      Replacing will remove any local habits or logs not present in this file. An automatic local restore point will be saved first so you can undo if needed.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      onClick={() => setConfirmReplaceImport(false)}
+                      disabled={isBusy}
+                      className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold glass-subtle"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      Back
+                    </button>
+                    <button
+                      onClick={() => void handleConfirmImport('replace')}
+                      disabled={isBusy}
+                      className="min-h-[36px] rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white"
+                    >
+                      {isBusy ? 'Replacing...' : 'Confirm Replace All Data'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -304,10 +411,10 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                 <Cloud className="h-5 w-5" style={{ color: accentSafe }} />
                 <div>
                   <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
-                    Cross-Device Sync (Google Drive &amp; QR Link)
+                    Cross-Device Sync (Cloud, Drive &amp; QR Link)
                   </p>
                   <p className="text-xs" style={{ color: theme.textSecondary }}>
-                    Sync between desktop and phone automatically or via QR code
+                    Live cloud sync, Google Drive backups, and instant QR transfer
                   </p>
                 </div>
               </div>
@@ -337,10 +444,19 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               />
               <button
                 onClick={async () => {
-                  await onCreateSnapshot(snapshotName);
-                  setSnapshotName('');
-                  setStatusMessage('Saved browser snapshot to IndexedDB.');
+                  setImportError(null);
+                  setStatusMessage(null);
+                  try {
+                    await onCreateSnapshot(snapshotName);
+                    setSnapshotName('');
+                    setStatusMessage('Saved browser snapshot to IndexedDB.');
+                  } catch (err) {
+                    setImportError(
+                      err instanceof Error ? err.message : 'Unable to save browser snapshot.'
+                    );
+                  }
                 }}
+                disabled={isBusy}
                 className="inline-flex h-10 items-center gap-1.5 rounded-xl px-4 text-xs font-bold"
                 style={{ backgroundColor: theme.primary, color: onPrimary }}
               >
@@ -348,6 +464,32 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                 <span>Save Point</span>
               </button>
             </div>
+
+            {confirmRestoreSnap && (
+              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
+                <p className="text-xs leading-relaxed" style={{ color: theme.textPrimary }}>
+                  Restore snapshot <strong>{confirmRestoreSnap.name}</strong> ({confirmRestoreSnap.trackerCount} habits, {confirmRestoreSnap.entryCount} logs)? A safety backup of your current state will be saved automatically first.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => setConfirmRestoreSnap(null)}
+                    disabled={isBusy}
+                    className="min-h-[34px] rounded-xl px-3 text-xs font-semibold glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => void handleExecuteRestoreSnapshot(confirmRestoreSnap)}
+                    disabled={isBusy}
+                    className="min-h-[34px] rounded-xl px-3.5 text-xs font-bold"
+                    style={{ backgroundColor: theme.primary, color: onPrimary }}
+                  >
+                    {isBusy ? 'Restoring...' : 'Confirm Restore'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {snapshots.length === 0 ? (
               <p className="text-xs py-2" style={{ color: theme.textSecondary }}>
@@ -371,10 +513,8 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
-                        onClick={async () => {
-                          await onRestoreSnapshot(snap);
-                          setStatusMessage(`Restored snapshot "${snap.name}".`);
-                        }}
+                        onClick={() => setConfirmRestoreSnap(snap)}
+                        disabled={isBusy}
                         title="Restore"
                         className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated"
                         style={{ color: accentSafe }}
@@ -397,7 +537,18 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                       </button>
                       {snap.id !== undefined && (
                         <button
-                          onClick={() => void onDeleteSnapshot(snap.id!)}
+                          onClick={async () => {
+                            setImportError(null);
+                            try {
+                              await onDeleteSnapshot(snap.id!);
+                              setStatusMessage(`Deleted restore point "${snap.name}".`);
+                            } catch (err) {
+                              setImportError(
+                                err instanceof Error ? err.message : 'Unable to delete restore point.'
+                              );
+                            }
+                          }}
+                          disabled={isBusy}
                           title="Delete snapshot"
                           className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated text-red-500"
                         >

@@ -11,7 +11,7 @@ import {
   Timer,
   WifiOff,
 } from 'lucide-react';
-import { MainTab } from '../types/etcha';
+import { MainTab, SyncStatusSnapshot } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { rgba } from '../theme/contrast';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -26,6 +26,7 @@ interface NavShellProps {
   focusActive: boolean;
   isSupporter: boolean;
   supporterBadgeEnabled: boolean;
+  syncStatus?: SyncStatusSnapshot;
   children: React.ReactNode;
 }
 
@@ -45,12 +46,34 @@ export const NavShell: React.FC<NavShellProps> = ({
   focusActive,
   isSupporter,
   supporterBadgeEnabled,
+  syncStatus,
   children,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  const syncLabel = !syncStatus
+    ? 'Cloud Sync'
+    : syncStatus.state === 'syncing'
+    ? 'Syncing...'
+    : syncStatus.state === 'conflict'
+    ? `Sync (${syncStatus.conflictCount} conflict${syncStatus.conflictCount === 1 ? '' : 's'})`
+    : syncStatus.state === 'account_mismatch'
+    ? 'Sync Attention'
+    : syncStatus.state === 'error'
+    ? 'Sync Error'
+    : syncStatus.state === 'offline_queued'
+    ? `Queued (${syncStatus.pendingCount})`
+    : syncStatus.state === 'synced'
+    ? 'Cloud Synced'
+    : 'Cloud Sync';
+
+  const syncNeedsAttention =
+    syncStatus?.state === 'conflict' ||
+    syncStatus?.state === 'error' ||
+    syncStatus?.state === 'account_mismatch';
 
   return (
     <div className="relative z-10 min-h-screen w-full">
@@ -145,11 +168,13 @@ export const NavShell: React.FC<NavShellProps> = ({
             whileTap={{ scale: 0.96 }}
             onClick={onOpenSync}
             className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium lg:justify-start glass-subtle"
-            style={{ color: theme.textPrimary }}
+            style={{ color: syncNeedsAttention ? '#ef4444' : theme.textPrimary }}
             title="Cross-Device Sync"
           >
             <Cloud className="h-5 w-5 shrink-0" />
-            <span className="hidden whitespace-nowrap lg:inline">Cloud Sync</span>
+            <span className="hidden whitespace-nowrap lg:inline truncate">
+              {syncLabel}
+            </span>
           </motion.button>
 
           {!isInstalled && (isInstallable || isIOS) && (
@@ -183,11 +208,18 @@ export const NavShell: React.FC<NavShellProps> = ({
       <main className="mx-auto min-h-screen w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-36 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-[268px] lg:pr-8">
         {!isOnline && (
           <div
-            className="mb-3 flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-medium glass-subtle"
+            className="mb-3 flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2 text-xs font-medium glass-subtle"
             style={{ color: theme.textPrimary }}
           >
-            <WifiOff className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
-            <span>Offline Mode — All habits and logs are saved locally on this device.</span>
+            <div className="flex items-center gap-2">
+              <WifiOff className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
+              <span>
+                Offline Mode — All habits and logs are saved locally
+                {syncStatus && syncStatus.pendingCount > 0
+                  ? ` (${syncStatus.pendingCount} cloud change${syncStatus.pendingCount === 1 ? '' : 's'} queued).`
+                  : ' on this device.'}
+              </span>
+            </div>
           </div>
         )}
         <AnimatePresence mode="wait">

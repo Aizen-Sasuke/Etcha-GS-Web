@@ -23,6 +23,7 @@ import {
   CheckmarkStyle,
   GlassRenderMode,
   PreferencesMap,
+  SyncStatusSnapshot,
 } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { rgba } from '../theme/contrast';
@@ -38,6 +39,7 @@ interface SettingsViewProps {
   prefs: PreferencesMap;
   archivedCount: number;
   hasDemoHabit: boolean;
+  syncStatus?: SyncStatusSnapshot;
   onUpdatePref: <K extends keyof PreferencesMap>(
     key: K,
     value: PreferencesMap[K]
@@ -58,6 +60,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   prefs,
   archivedCount,
   hasDemoHabit,
+  syncStatus,
   onUpdatePref,
   onOpenThemeStudio,
   onOpenTypographyStudio,
@@ -537,19 +540,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onClick={onOpenSyncModal}
             className="sm:col-span-2 flex min-h-[58px] items-center justify-between gap-3 rounded-2xl p-3.5 text-left glass-elevated"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <Cloud className="h-5 w-5 shrink-0" style={{ color: accentSafe }} />
-              <div>
+              <div className="min-w-0">
                 <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
-                  Cross-Device Sync (Drive &amp; QR)
+                  Cross-Device Sync (Cloud, Drive &amp; QR)
                 </p>
-                <p className="text-xs" style={{ color: theme.textSecondary }}>
-                  Sync across phone &amp; desktop via Google Drive or instant QR link
+                <p className="truncate text-xs" style={{ color: theme.textSecondary }}>
+                  {!syncStatus || syncStatus.state === 'signed_out'
+                    ? 'Sign in with Google for live Firestore sync, Drive backups, or QR transfer'
+                    : syncStatus.state === 'conflict'
+                    ? `${syncStatus.conflictCount} sync conflict(s) need your decision`
+                    : syncStatus.state === 'account_mismatch'
+                    ? 'Different account detected — confirm switch before syncing'
+                    : syncStatus.state === 'error'
+                    ? syncStatus.lastError || 'Sync failed — tap to inspect and retry'
+                    : syncStatus.state === 'offline_queued'
+                    ? `Offline — ${syncStatus.pendingCount} pending change(s) queued`
+                    : syncStatus.state === 'syncing'
+                    ? 'Syncing with cloud...'
+                    : syncStatus.lastSyncedAt
+                    ? `Synced as ${syncStatus.email || 'Google account'} · ${new Date(syncStatus.lastSyncedAt).toLocaleTimeString()}`
+                    : `Connected as ${syncStatus.email || 'Google account'}`}
                 </p>
               </div>
             </div>
-            <span className="shrink-0 text-xs font-semibold" style={{ color: accentSafe }}>
-              Sync
+            <span
+              className="shrink-0 text-xs font-semibold"
+              style={{
+                color:
+                  syncStatus?.state === 'error' ||
+                  syncStatus?.state === 'conflict' ||
+                  syncStatus?.state === 'account_mismatch'
+                    ? '#ef4444'
+                    : accentSafe,
+              }}
+            >
+              {syncStatus?.state === 'conflict'
+                ? 'Resolve'
+                : syncStatus?.state === 'error'
+                ? 'Retry'
+                : 'Manage'}
             </span>
           </button>
 

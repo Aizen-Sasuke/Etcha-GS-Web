@@ -5,6 +5,11 @@ import {
   LocalSnapshot,
   ParsedBackupPreview,
   PreferencesMap,
+  SyncBaselineRecord,
+  SyncConflict,
+  SyncEntityType,
+  SyncQueueItem,
+  SyncTombstone,
   Tracker,
 } from '../types/etcha';
 import {
@@ -12,6 +17,7 @@ import {
   formatNotesWithMood,
   getEffectiveTodayDate,
   isValidDateKey,
+  mergePauseRanges,
   normalizeFrequencyType,
   parseMoodFromNotes,
 } from '../utils/habits';
@@ -47,6 +53,41 @@ export const DEFAULT_PREFERENCES: PreferencesMap = {
   active_focus_session_json: '',
 };
 
+export const SYNCABLE_PREFERENCE_KEYS = new Set<string>([
+  'selected_tracker_id',
+  'selected_theme',
+  'favorite_themes',
+  'custom_primary_color',
+  'custom_background_color',
+  'selected_font',
+  'calendar_cell_shape',
+  'checkmark_style',
+  'day_rollover_hour',
+  'celebrations_enabled',
+  'ambient_motion_enabled',
+  'reminders_enabled',
+  'reminder_time',
+  'streak_freeze_date',
+  'streak_freeze_history',
+  'is_supporter',
+  'supporter_tier',
+  'supporter_vault_freezes',
+  'supporter_badge_enabled',
+  'vacation_enabled',
+  'vacation_start_date',
+  'vacation_end_date',
+  'demo_banner_dismissed',
+  'glass_render_mode',
+  'animation_refresh_rate',
+  'theme_tab_order',
+]);
+
+export const SYNC_META_DEVICE_ID = '__sync_device_id';
+export const SYNC_META_OWNER_UID = '__sync_owner_uid';
+export const SYNC_META_OWNER_EMAIL = '__sync_owner_email';
+export const SYNC_META_LAST_SYNCED_AT = '__sync_last_synced_at';
+export const SYNC_META_LAST_ERROR = '__sync_last_error';
+
 interface PrefRecord {
   key: string;
   value: string;
@@ -57,6 +98,10 @@ class EtchaDatabase extends Dexie {
   entries!: Table<HabitEntry, number>;
   preferences!: Table<PrefRecord, string>;
   snapshots!: Table<LocalSnapshot, number>;
+  syncQueue!: Table<SyncQueueItem, string>;
+  tombstones!: Table<SyncTombstone, string>;
+  syncBaselines!: Table<SyncBaselineRecord, string>;
+  syncConflicts!: Table<SyncConflict, string>;
 
   constructor() {
     super('etcha_local_db');
@@ -66,10 +111,115 @@ class EtchaDatabase extends Dexie {
       preferences: 'key',
       snapshots: '++id, createdAt',
     });
+    this.version(2).stores({
+      trackers: 'id, sortOrder, isArchived',
+      entries: '++id, trackerId, dateString, [trackerId+dateString]',
+      preferences: 'key',
+      snapshots: '++id, createdAt',
+      syncQueue: 'opKey, entityType, nextRetryAt',
+      tombstones: 'key, entityType, deletedAt',
+      syncBaselines: 'key, ownerUid',
+      syncConflicts: 'id, entityType, detectedAt',
+    });
   }
 }
 
 export const db = new EtchaDatabase();
+
+const mutationListeners = new Set<() => void>();
+
+export function subscribeLocalMutations(listener: () => void): () => void {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
+function notifyLocalMutation(): void {
+  for (const listener of mutationListeners) {
+    try {
+      listener();
+    } catch {
+      // keep listener errors isolated
+    }
+  }
+}
+
+export async function getOrCreateDeviceIdInsideTx(): Promise<string> {
+  const existing = await db.preferences.get(SYNC_META_DEVICE_ID);
+  if (existing?.value && /^[a-zA-Z0-9_-]{4,128}$/.test(existing.value)) {
+    return existing.value;
+  }
+  const generated = `dev_${Date.now().toString(36)}_${Math.random()
+    .toString(36)
+    .slice(2, 10)}`;
+  await db.preferences.put({ key: SYNC_META_DEVICE_ID, value: generated });
+  return generated;
+}
+
+export async function getOrCreateDeviceId(): Promise<string> {
+  return db.transaction('rw', db.preferences, () => getOrCreateDeviceIdInsideTx());
+}
+
+export async function getSyncMetaValue(key: string): Promise<string | null> {
+  const row = await db.preferences.get(key);
+  return row ? row.value : null;
+}
+
+export async function setSyncMetaValues(values: Record<string, string | null>): Promise<void> {
+  const puts: PrefRecord[] = [];
+  const deletes: string[] = [];
+  for (const [key, val] of Object.entries(values)) {
+    if (val === null) deletes.push(key);
+    else puts.push({ key, value: val });
+  }
+  await db.transaction('rw', db.preferences, async () => {
+    if (puts.length > 0) await db.preferences.bulkPut(puts);
+    if (deletes.length > 0) await db.preferences.bulkDelete(deletes);
+  });
+}
+
+function syncKey(entityType: SyncEntityType, entityId: string): string {
+  return `${entityType}:${entityId}`;
+}
+
+async function enqueueSyncMutationInsideTx(
+  entityType: SyncEntityType,
+  entityId: string,
+  action: 'upsert' | 'delete',
+  updatedAt: number,
+  deviceId: string
+): Promise<void> {
+  const opKey = syncKey(entityType, entityId);
+  const ownerRow = await db.preferences.get(SYNC_META_OWNER_UID);
+  const ownerUid = ownerRow?.value || null;
+
+  if (action === 'delete') {
+    await db.tombstones.put({
+      key: opKey,
+      entityType,
+      entityId,
+      deletedAt: updatedAt,
+      updatedAt,
+      deviceId,
+    });
+  } else {
+    await db.tombstones.delete(opKey);
+  }
+
+  await db.syncQueue.put({
+    opKey,
+    entityType,
+    entityId,
+    action,
+    updatedAt,
+    deviceId,
+    retryCount: 0,
+    nextRetryAt: 0,
+    lastError: null,
+    ownerUid,
+  });
+}
 
 export function buildStarterTrackers(): Tracker[] {
   return [
@@ -237,22 +387,29 @@ export async function initializeDatabase(): Promise<{
 }> {
   const existingTrackers = await db.trackers.orderBy('sortOrder').toArray();
   const prefRows = await db.preferences.toArray();
+  const userPrefRows = prefRows.filter((row) => !row.key.startsWith('__sync_'));
   const prefs: PreferencesMap = { ...DEFAULT_PREFERENCES };
-  for (const row of prefRows) {
+  for (const row of userPrefRows) {
     if (row.key in prefs) {
       (prefs as unknown as Record<string, string>)[row.key] = row.value;
     }
   }
 
-  if (existingTrackers.length === 0 && prefRows.length === 0) {
+  if (existingTrackers.length === 0 && userPrefRows.length === 0) {
     const today = getEffectiveTodayDate(0);
+    const now = Date.now();
     const starters = buildStarterTrackers().map((t) => ({
       ...t,
       createdDate: t.id === 'sample_mindful' ? addDays(today, -45) : today,
+      updatedAt: now,
     }));
-    const sampleEntries = buildSampleMindfulEntries(today);
+    const sampleEntries = buildSampleMindfulEntries(today).map((e) => ({
+      ...e,
+      updatedAt: now,
+    }));
 
     await db.transaction('rw', db.trackers, db.entries, db.preferences, async () => {
+      await getOrCreateDeviceIdInsideTx();
       await db.trackers.bulkPut(starters);
       await db.entries.bulkAdd(sampleEntries);
       const initialPrefs = Object.entries(DEFAULT_PREFERENCES).map(([key, value]) => ({
@@ -276,7 +433,23 @@ export async function setPreference<K extends keyof PreferencesMap>(
   key: K,
   value: PreferencesMap[K]
 ): Promise<void> {
-  await db.preferences.put({ key, value: String(value) });
+  const stringValue = String(value);
+  await db.transaction(
+    'rw',
+    db.preferences,
+    db.syncQueue,
+    db.tombstones,
+    async () => {
+      await db.preferences.put({ key, value: stringValue });
+      if (SYNCABLE_PREFERENCE_KEYS.has(key)) {
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        await enqueueSyncMutationInsideTx('preference', key, 'upsert', Date.now(), deviceId);
+      }
+    }
+  );
+  if (SYNCABLE_PREFERENCE_KEYS.has(key)) {
+    notifyLocalMutation();
+  }
 }
 
 export async function setPreferencesBulk(
@@ -286,7 +459,27 @@ export async function setPreferencesBulk(
     key,
     value: String(value ?? ''),
   }));
-  await db.preferences.bulkPut(rows);
+  let touchedSyncable = false;
+  await db.transaction(
+    'rw',
+    db.preferences,
+    db.syncQueue,
+    db.tombstones,
+    async () => {
+      await db.preferences.bulkPut(rows);
+      const deviceId = await getOrCreateDeviceIdInsideTx();
+      const now = Date.now();
+      for (const row of rows) {
+        if (SYNCABLE_PREFERENCE_KEYS.has(row.key)) {
+          touchedSyncable = true;
+          await enqueueSyncMutationInsideTx('preference', row.key, 'upsert', now, deviceId);
+        }
+      }
+    }
+  );
+  if (touchedSyncable) {
+    notifyLocalMutation();
+  }
 }
 
 // Serialized mutation queue ensures concurrent check-ins, journal edits, deletions,
@@ -308,10 +501,14 @@ async function upsertEntryInsideTx(
 ): Promise<HabitEntry | null> {
   const normalizedCount = Math.max(0, count);
   const hasNotes = Boolean(notes && notes.trim());
+  const deviceId = await getOrCreateDeviceIdInsideTx();
+  const now = Date.now();
+  const entryEntityId = `${trackerId}__${dateString}`;
 
   if (normalizedCount <= 0 && !hasNotes) {
     if (existing?.id !== undefined) {
       await db.entries.delete(existing.id);
+      await enqueueSyncMutationInsideTx('entry', entryEntityId, 'delete', now, deviceId);
     }
     return null;
   }
@@ -321,9 +518,12 @@ async function upsertEntryInsideTx(
       ...existing,
       count: normalizedCount,
       notes,
-      timestamp: Date.now(),
+      timestamp: now,
+      updatedAt: now,
+      deviceId,
     };
     await db.entries.put(updated);
+    await enqueueSyncMutationInsideTx('entry', entryEntityId, 'upsert', now, deviceId);
     return updated;
   }
 
@@ -332,9 +532,12 @@ async function upsertEntryInsideTx(
     dateString,
     count: normalizedCount,
     notes,
-    timestamp: Date.now(),
+    timestamp: now,
+    updatedAt: now,
+    deviceId,
   };
   const id = await db.entries.add(created);
+  await enqueueSyncMutationInsideTx('entry', entryEntityId, 'upsert', now, deviceId);
   return { ...created, id };
 }
 
@@ -344,23 +547,32 @@ export async function upsertHabitEntry(
   count: number,
   notes: string | null
 ): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const existing = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
-      const entry = await upsertEntryInsideTx(
-        trackerId,
-        dateString,
-        count,
-        notes,
-        existing
-      );
-      const entries = await db.entries.toArray();
-      return { entry, entries };
-    })
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.entries
+          .where('[trackerId+dateString]')
+          .equals([trackerId, dateString])
+          .first();
+        const entry = await upsertEntryInsideTx(
+          trackerId,
+          dateString,
+          count,
+          notes,
+          existing
+        );
+        const entries = await db.entries.toArray();
+        return { entry, entries };
+      }
+    )
   );
+  notifyLocalMutation();
+  return result;
 }
 
 export async function quickCheckInEntry(
@@ -372,33 +584,42 @@ export async function quickCheckInEntry(
   prevEntry: HabitEntry | null;
   entries: HabitEntry[];
 }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const existing = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
-      const prevEntry: HabitEntry | null = existing ? { ...existing } : null;
-      const nextCount = (existing?.count ?? 0) + 1;
-      let nextNotes = existing?.notes ?? null;
-      if (moodOverride !== undefined && moodOverride !== null) {
-        const parsed = parseMoodFromNotes(existing?.notes);
-        nextNotes = formatNotesWithMood(moodOverride, parsed.text);
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.entries
+          .where('[trackerId+dateString]')
+          .equals([trackerId, dateString])
+          .first();
+        const prevEntry: HabitEntry | null = existing ? { ...existing } : null;
+        const nextCount = (existing?.count ?? 0) + 1;
+        let nextNotes = existing?.notes ?? null;
+        if (moodOverride !== undefined && moodOverride !== null) {
+          const parsed = parseMoodFromNotes(existing?.notes);
+          nextNotes = formatNotesWithMood(moodOverride, parsed.text);
+        }
+        const saved = await upsertEntryInsideTx(
+          trackerId,
+          dateString,
+          nextCount,
+          nextNotes,
+          existing
+        );
+        if (!saved) {
+          throw new Error('Failed to persist check-in entry.');
+        }
+        const entries = await db.entries.toArray();
+        return { entry: saved, prevEntry, entries };
       }
-      const saved = await upsertEntryInsideTx(
-        trackerId,
-        dateString,
-        nextCount,
-        nextNotes,
-        existing
-      );
-      if (!saved) {
-        throw new Error('Failed to persist check-in entry.');
-      }
-      const entries = await db.entries.toArray();
-      return { entry: saved, prevEntry, entries };
-    })
+    )
   );
+  notifyLocalMutation();
+  return result;
 }
 
 export async function undoEntryMutation(
@@ -406,37 +627,59 @@ export async function undoEntryMutation(
   dateString: string,
   prevEntry: HabitEntry | null
 ): Promise<{ restoredEntry: HabitEntry | null; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const current = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const current = await db.entries
+          .where('[trackerId+dateString]')
+          .equals([trackerId, dateString])
+          .first();
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        const now = Date.now();
+        const entityId = `${trackerId}__${dateString}`;
 
-      let restoredEntry: HabitEntry | null = null;
-      if (!prevEntry) {
-        if (current?.id !== undefined) {
-          await db.entries.delete(current.id);
+        let restoredEntry: HabitEntry | null = null;
+        if (!prevEntry) {
+          if (current?.id !== undefined) {
+            await db.entries.delete(current.id);
+            await enqueueSyncMutationInsideTx('entry', entityId, 'delete', now, deviceId);
+          }
+        } else if (current?.id !== undefined) {
+          restoredEntry = {
+            ...prevEntry,
+            id: current.id,
+            updatedAt: now,
+            deviceId,
+          };
+          await db.entries.put(restoredEntry);
+          await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
+        } else {
+          const toAdd: HabitEntry = {
+            trackerId: prevEntry.trackerId,
+            dateString: prevEntry.dateString,
+            count: prevEntry.count,
+            timestamp: prevEntry.timestamp,
+            notes: prevEntry.notes,
+            updatedAt: now,
+            deviceId,
+          };
+          const id = await db.entries.add(toAdd);
+          restoredEntry = { ...toAdd, id };
+          await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
         }
-      } else if (current?.id !== undefined) {
-        restoredEntry = { ...prevEntry, id: current.id };
-        await db.entries.put(restoredEntry);
-      } else {
-        const toAdd: HabitEntry = {
-          trackerId: prevEntry.trackerId,
-          dateString: prevEntry.dateString,
-          count: prevEntry.count,
-          timestamp: prevEntry.timestamp,
-          notes: prevEntry.notes,
-        };
-        const id = await db.entries.add(toAdd);
-        restoredEntry = { ...toAdd, id };
-      }
 
-      const entries = await db.entries.toArray();
-      return { restoredEntry, entries };
-    })
+        const entries = await db.entries.toArray();
+        return { restoredEntry, entries };
+      }
+    )
   );
+  notifyLocalMutation();
+  return result;
 }
 
 export async function saveJournalEntry(
@@ -444,24 +687,33 @@ export async function saveJournalEntry(
   dateString: string,
   notes: string | null
 ): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const existing = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
-      const preservedCount = existing?.count ?? 0;
-      const entry = await upsertEntryInsideTx(
-        trackerId,
-        dateString,
-        preservedCount,
-        notes,
-        existing
-      );
-      const entries = await db.entries.toArray();
-      return { entry, entries };
-    })
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.entries
+          .where('[trackerId+dateString]')
+          .equals([trackerId, dateString])
+          .first();
+        const preservedCount = existing?.count ?? 0;
+        const entry = await upsertEntryInsideTx(
+          trackerId,
+          dateString,
+          preservedCount,
+          notes,
+          existing
+        );
+        const entries = await db.entries.toArray();
+        return { entry, entries };
+      }
+    )
   );
+  notifyLocalMutation();
+  return result;
 }
 
 export async function toggleEntryMood(
@@ -469,26 +721,35 @@ export async function toggleEntryMood(
   dateString: string,
   emoji: string
 ): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const existing = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
-      const parsed = parseMoodFromNotes(existing?.notes);
-      const nextMood = parsed.mood === emoji ? null : emoji;
-      const nextNotes = formatNotesWithMood(nextMood, parsed.text);
-      const entry = await upsertEntryInsideTx(
-        trackerId,
-        dateString,
-        existing?.count ?? 0,
-        nextNotes,
-        existing
-      );
-      const entries = await db.entries.toArray();
-      return { entry, entries };
-    })
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.entries
+          .where('[trackerId+dateString]')
+          .equals([trackerId, dateString])
+          .first();
+        const parsed = parseMoodFromNotes(existing?.notes);
+        const nextMood = parsed.mood === emoji ? null : emoji;
+        const nextNotes = formatNotesWithMood(nextMood, parsed.text);
+        const entry = await upsertEntryInsideTx(
+          trackerId,
+          dateString,
+          existing?.count ?? 0,
+          nextNotes,
+          existing
+        );
+        const entries = await db.entries.toArray();
+        return { entry, entries };
+      }
+    )
   );
+  notifyLocalMutation();
+  return result;
 }
 
 export async function recordFocusCompletionEntry(
@@ -496,69 +757,172 @@ export async function recordFocusCompletionEntry(
   dateString: string,
   minutes: number
 ): Promise<{ entry: HabitEntry; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const existing = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
-      const parsed = parseMoodFromNotes(existing?.notes);
-      const appendedText = parsed.text
-        ? `${parsed.text}\nFocused ${minutes}m`
-        : `Completed ${minutes}m focus session`;
-      const nextNotes = formatNotesWithMood(parsed.mood ?? '🎯', appendedText);
-      const saved = await upsertEntryInsideTx(
-        trackerId,
-        dateString,
-        (existing?.count ?? 0) + 1,
-        nextNotes,
-        existing
-      );
-      if (!saved) {
-        throw new Error('Failed to persist focus completion entry.');
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.entries
+          .where('[trackerId+dateString]')
+          .equals([trackerId, dateString])
+          .first();
+        const parsed = parseMoodFromNotes(existing?.notes);
+        const appendedText = parsed.text
+          ? `${parsed.text}\nFocused ${minutes}m`
+          : `Completed ${minutes}m focus session`;
+        const nextNotes = formatNotesWithMood(parsed.mood ?? '🎯', appendedText);
+        const saved = await upsertEntryInsideTx(
+          trackerId,
+          dateString,
+          (existing?.count ?? 0) + 1,
+          nextNotes,
+          existing
+        );
+        if (!saved) {
+          throw new Error('Failed to persist focus completion entry.');
+        }
+        const entries = await db.entries.toArray();
+        return { entry: saved, entries };
       }
-      const entries = await db.entries.toArray();
-      return { entry: saved, entries };
-    })
+    )
   );
+  notifyLocalMutation();
+  return result;
 }
 
 export async function deleteHabitEntry(
   entryId: number
 ): Promise<{ deleted: boolean; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.entries, async () => {
-      const existing = await db.entries.get(entryId);
-      if (!existing) {
-        return { deleted: false, entries: await db.entries.toArray() };
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.entries.get(entryId);
+        if (!existing) {
+          return { deleted: false, entries: await db.entries.toArray() };
+        }
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        const now = Date.now();
+        await db.entries.delete(entryId);
+        await enqueueSyncMutationInsideTx(
+          'entry',
+          `${existing.trackerId}__${existing.dateString}`,
+          'delete',
+          now,
+          deviceId
+        );
+        const entries = await db.entries.toArray();
+        return { deleted: true, entries };
       }
-      await db.entries.delete(entryId);
-      const entries = await db.entries.toArray();
-      return { deleted: true, entries };
-    })
+    )
   );
+  if (result.deleted) notifyLocalMutation();
+  return result;
+}
+
+export async function saveTrackerRecord(tracker: Tracker): Promise<Tracker[]> {
+  const trackers = await db.transaction(
+    'rw',
+    db.trackers,
+    db.preferences,
+    db.syncQueue,
+    db.tombstones,
+    async () => {
+      const deviceId = await getOrCreateDeviceIdInsideTx();
+      const now = Date.now();
+      const stamped: Tracker = {
+        ...tracker,
+        updatedAt: now,
+        deviceId,
+      };
+      await db.trackers.put(stamped);
+      await enqueueSyncMutationInsideTx('tracker', stamped.id, 'upsert', now, deviceId);
+      return db.trackers.orderBy('sortOrder').toArray();
+    }
+  );
+  notifyLocalMutation();
+  return trackers;
+}
+
+export async function saveTrackersBulk(items: Tracker[]): Promise<Tracker[]> {
+  const trackers = await db.transaction(
+    'rw',
+    db.trackers,
+    db.preferences,
+    db.syncQueue,
+    db.tombstones,
+    async () => {
+      const deviceId = await getOrCreateDeviceIdInsideTx();
+      const now = Date.now();
+      const stamped = items.map((t) => ({
+        ...t,
+        updatedAt: now,
+        deviceId,
+      }));
+      await db.trackers.bulkPut(stamped);
+      for (const t of stamped) {
+        await enqueueSyncMutationInsideTx('tracker', t.id, 'upsert', now, deviceId);
+      }
+      return db.trackers.orderBy('sortOrder').toArray();
+    }
+  );
+  notifyLocalMutation();
+  return trackers;
 }
 
 export async function deleteTrackerAndEntries(
   trackerId: string
 ): Promise<{ deleted: boolean; trackers: Tracker[]; entries: HabitEntry[] }> {
-  return serializeEntryMutation(() =>
-    db.transaction('rw', db.trackers, db.entries, async () => {
-      const existing = await db.trackers.get(trackerId);
-      if (!existing) {
-        return {
-          deleted: false,
-          trackers: await db.trackers.orderBy('sortOrder').toArray(),
-          entries: await db.entries.toArray(),
-        };
+  const result = await serializeEntryMutation(() =>
+    db.transaction(
+      'rw',
+      db.trackers,
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const existing = await db.trackers.get(trackerId);
+        if (!existing) {
+          return {
+            deleted: false,
+            trackers: await db.trackers.orderBy('sortOrder').toArray(),
+            entries: await db.entries.toArray(),
+          };
+        }
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        const now = Date.now();
+        const ownedEntries = await db.entries
+          .where('trackerId')
+          .equals(trackerId)
+          .toArray();
+        await db.entries.where('trackerId').equals(trackerId).delete();
+        await db.trackers.delete(trackerId);
+        await enqueueSyncMutationInsideTx('tracker', trackerId, 'delete', now, deviceId);
+        for (const e of ownedEntries) {
+          await enqueueSyncMutationInsideTx(
+            'entry',
+            `${e.trackerId}__${e.dateString}`,
+            'delete',
+            now,
+            deviceId
+          );
+        }
+        const trackers = await db.trackers.orderBy('sortOrder').toArray();
+        const entries = await db.entries.toArray();
+        return { deleted: true, trackers, entries };
       }
-      await db.entries.where('trackerId').equals(trackerId).delete();
-      await db.trackers.delete(trackerId);
-      const trackers = await db.trackers.orderBy('sortOrder').toArray();
-      const entries = await db.entries.toArray();
-      return { deleted: true, trackers, entries };
-    })
+    )
   );
+  if (result.deleted) notifyLocalMutation();
+  return result;
 }
 
 export interface UndoMutationRecord {
@@ -656,31 +1020,89 @@ export function createCheckInUndoCoordinator() {
 }
 
 export async function clearDemoData(): Promise<void> {
-  await db.transaction('rw', db.trackers, db.entries, db.preferences, async () => {
-    await db.entries.where('trackerId').equals('sample_mindful').delete();
-    await db.trackers.delete('sample_mindful');
-    await db.preferences.put({ key: 'demo_banner_dismissed', value: 'true' });
-    const remaining = await db.trackers.orderBy('sortOrder').toArray();
-    const nextId = remaining.find((t) => !t.isArchived)?.id ?? remaining[0]?.id ?? '';
-    await db.preferences.put({ key: 'selected_tracker_id', value: nextId });
-  });
+  await db.transaction(
+    'rw',
+    db.trackers,
+    db.entries,
+    db.preferences,
+    db.syncQueue,
+    db.tombstones,
+    async () => {
+      const deviceId = await getOrCreateDeviceIdInsideTx();
+      const now = Date.now();
+      const demoEntries = await db.entries
+        .where('trackerId')
+        .equals('sample_mindful')
+        .toArray();
+      await db.entries.where('trackerId').equals('sample_mindful').delete();
+      await db.trackers.delete('sample_mindful');
+      await enqueueSyncMutationInsideTx('tracker', 'sample_mindful', 'delete', now, deviceId);
+      for (const e of demoEntries) {
+        await enqueueSyncMutationInsideTx(
+          'entry',
+          `${e.trackerId}__${e.dateString}`,
+          'delete',
+          now,
+          deviceId
+        );
+      }
+      await db.preferences.put({ key: 'demo_banner_dismissed', value: 'true' });
+      await enqueueSyncMutationInsideTx('preference', 'demo_banner_dismissed', 'upsert', now, deviceId);
+      const remaining = await db.trackers.orderBy('sortOrder').toArray();
+      const nextId = remaining.find((t) => !t.isArchived)?.id ?? remaining[0]?.id ?? '';
+      await db.preferences.put({ key: 'selected_tracker_id', value: nextId });
+      await enqueueSyncMutationInsideTx('preference', 'selected_tracker_id', 'upsert', now, deviceId);
+    }
+  );
+  notifyLocalMutation();
 }
 
 export async function reloadDemoHabit(): Promise<void> {
   const today = getEffectiveTodayDate(0);
-  const starter: Tracker = {
-    ...buildStarterTrackers()[0],
-    createdDate: addDays(today, -45),
-  };
-  const sampleEntries = buildSampleMindfulEntries(today);
+  const now = Date.now();
+  const starterBase = buildStarterTrackers()[0];
+  const sampleEntriesBase = buildSampleMindfulEntries(today);
 
-  await db.transaction('rw', db.trackers, db.entries, db.preferences, async () => {
-    await db.entries.where('trackerId').equals('sample_mindful').delete();
-    await db.trackers.put(starter);
-    await db.entries.bulkAdd(sampleEntries);
-    await db.preferences.put({ key: 'selected_tracker_id', value: 'sample_mindful' });
-    await db.preferences.put({ key: 'demo_banner_dismissed', value: 'false' });
-  });
+  await db.transaction(
+    'rw',
+    db.trackers,
+    db.entries,
+    db.preferences,
+    db.syncQueue,
+    db.tombstones,
+    async () => {
+      const deviceId = await getOrCreateDeviceIdInsideTx();
+      const starter: Tracker = {
+        ...starterBase,
+        createdDate: addDays(today, -45),
+        updatedAt: now,
+        deviceId,
+      };
+      const sampleEntries = sampleEntriesBase.map((e) => ({
+        ...e,
+        updatedAt: now,
+        deviceId,
+      }));
+      await db.entries.where('trackerId').equals('sample_mindful').delete();
+      await db.trackers.put(starter);
+      await db.entries.bulkAdd(sampleEntries);
+      await enqueueSyncMutationInsideTx('tracker', starter.id, 'upsert', now, deviceId);
+      for (const e of sampleEntries) {
+        await enqueueSyncMutationInsideTx(
+          'entry',
+          `${e.trackerId}__${e.dateString}`,
+          'upsert',
+          now,
+          deviceId
+        );
+      }
+      await db.preferences.put({ key: 'selected_tracker_id', value: 'sample_mindful' });
+      await db.preferences.put({ key: 'demo_banner_dismissed', value: 'false' });
+      await enqueueSyncMutationInsideTx('preference', 'selected_tracker_id', 'upsert', now, deviceId);
+      await enqueueSyncMutationInsideTx('preference', 'demo_banner_dismissed', 'upsert', now, deviceId);
+    }
+  );
+  notifyLocalMutation();
 }
 
 export async function buildBackupPayload(): Promise<BackupPayload> {
@@ -689,7 +1111,9 @@ export async function buildBackupPayload(): Promise<BackupPayload> {
   const prefRows = await db.preferences.toArray();
   const preferences: Record<string, string> = {};
   for (const r of prefRows) {
-    preferences[r.key] = r.value;
+    if (!r.key.startsWith('__sync_')) {
+      preferences[r.key] = r.value;
+    }
   }
   return {
     app: 'EtchaHabitBackup',
@@ -732,15 +1156,16 @@ function formatLocalYmd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function normalizeDateString(raw: unknown): string | null {
+export function normalizeDateString(raw: unknown): string | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    // Support epoch days (e.g. Android LocalDate.toEpochDay() ~ 18000..25000), epoch seconds, or epoch ms
+    // Support epoch days (e.g. Android LocalDate.toEpochDay() ~ 5000..100000), epoch seconds, or epoch ms
     const ms =
       raw > 1e12 ? raw : raw > 1e8 ? raw * 1000 : raw > 5000 ? raw * 86400000 : null;
     if (ms === null) return null;
     const d = new Date(ms);
     if (!Number.isNaN(d.getTime())) {
-      return raw <= 1e8 ? d.toISOString().slice(0, 10) : formatLocalYmd(d);
+      const candidate = raw <= 1e8 ? d.toISOString().slice(0, 10) : formatLocalYmd(d);
+      return isValidDateKey(candidate) ? candidate : null;
     }
     return null;
   }
@@ -753,7 +1178,8 @@ function normalizeDateString(raw: unknown): string | null {
     const y = isoMatch[1];
     const m = isoMatch[2].padStart(2, '0');
     const d = isoMatch[3].padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    const candidate = `${y}-${m}-${d}`;
+    return isValidDateKey(candidate) ? candidate : null;
   }
   // Matches DD-MM-YYYY or DD/MM/YYYY
   const dmyMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
@@ -761,7 +1187,8 @@ function normalizeDateString(raw: unknown): string | null {
     const d = dmyMatch[1].padStart(2, '0');
     const m = dmyMatch[2].padStart(2, '0');
     const y = dmyMatch[3];
-    return `${y}-${m}-${d}`;
+    const candidate = `${y}-${m}-${d}`;
+    return isValidDateKey(candidate) ? candidate : null;
   }
   // Numeric timestamp string
   if (/^\d{5,14}$/.test(trimmed)) {
@@ -769,12 +1196,121 @@ function normalizeDateString(raw: unknown): string | null {
   }
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
-    return formatLocalYmd(parsed);
+    const candidate = formatLocalYmd(parsed);
+    return isValidDateKey(candidate) ? candidate : null;
   }
   return null;
 }
 
-function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracker {
+export function mergeEntryNotes(
+  baseNotes: string | null | undefined,
+  incomingNotes: string | null | undefined
+): string | null {
+  const cleanBase = (baseNotes ?? '').trim();
+  const cleanIncoming = (incomingNotes ?? '').trim();
+  if (!cleanBase && !cleanIncoming) return null;
+  if (!cleanBase) return incomingNotes ?? null;
+  if (!cleanIncoming) return baseNotes ?? null;
+  if (cleanBase === cleanIncoming) return baseNotes ?? incomingNotes ?? null;
+
+  const baseMood = parseMoodFromNotes(cleanBase);
+  const incomingMood = parseMoodFromNotes(cleanIncoming);
+  const mood = incomingMood.mood || baseMood.mood || null;
+  const textA = baseMood.text.trim();
+  const textB = incomingMood.text.trim();
+
+  let combinedText = '';
+  if (!textA) combinedText = textB;
+  else if (!textB) combinedText = textA;
+  else if (textA === textB || textA.includes(textB)) combinedText = textA;
+  else if (textB.includes(textA)) combinedText = textB;
+  else combinedText = `${textA}\n\n${textB}`;
+
+  const merged = formatNotesWithMood(mood, combinedText);
+  return merged || null;
+}
+
+export function mergeTrackersForSyncOrImport(
+  existing: Tracker,
+  incoming: Tracker
+): Tracker {
+  const existingUpdated = existing.updatedAt ?? 0;
+  const incomingUpdated = incoming.updatedAt ?? 0;
+  const preferIncoming = incomingUpdated >= existingUpdated;
+
+  const createdCandidates = [existing.createdDate, incoming.createdDate].filter(
+    (d): d is string => Boolean(d && isValidDateKey(d))
+  );
+  const earliestCreated =
+    createdCandidates.length > 0
+      ? createdCandidates.sort((a, b) => a.localeCompare(b))[0]
+      : undefined;
+
+  let finalRanges = mergePauseRanges([
+    ...(existing.pausedRanges ?? []),
+    ...(incoming.pausedRanges ?? []),
+  ]);
+  const existingLegacyEnd =
+    existing.pausedUntilDate && isValidDateKey(existing.pausedUntilDate)
+      ? existing.pausedUntilDate
+      : null;
+  const existingLegacyStart =
+    existing.pausedFromDate && isValidDateKey(existing.pausedFromDate)
+      ? existing.pausedFromDate
+      : existingLegacyEnd;
+  const incomingLegacyEnd =
+    incoming.pausedUntilDate && isValidDateKey(incoming.pausedUntilDate)
+      ? incoming.pausedUntilDate
+      : null;
+  const incomingLegacyStart =
+    incoming.pausedFromDate && isValidDateKey(incoming.pausedFromDate)
+      ? incoming.pausedFromDate
+      : incomingLegacyEnd;
+
+  if (existingLegacyStart && existingLegacyEnd) {
+    finalRanges = mergePauseRanges([
+      ...finalRanges,
+      { start: existingLegacyStart, end: existingLegacyEnd },
+    ]);
+  }
+  if (incomingLegacyStart && incomingLegacyEnd) {
+    finalRanges = mergePauseRanges([
+      ...finalRanges,
+      { start: incomingLegacyStart, end: incomingLegacyEnd },
+    ]);
+  }
+
+  const mergedDatesSet = new Set<string>([
+    ...(existing.pausedDates ?? []).filter((d) => isValidDateKey(d)),
+    ...(incoming.pausedDates ?? []).filter((d) => isValidDateKey(d)),
+  ]);
+  const mergedDates = Array.from(mergedDatesSet).sort((a, b) =>
+    a.localeCompare(b)
+  );
+
+  const primary = preferIncoming ? incoming : existing;
+  const latestRange =
+    finalRanges && finalRanges.length > 0
+      ? finalRanges[finalRanges.length - 1]
+      : null;
+
+  return {
+    ...primary,
+    createdDate: earliestCreated ?? primary.createdDate ?? null,
+    pausedUntilDate:
+      primary.pausedUntilDate ?? (latestRange ? latestRange.end : null),
+    ...(primary.pausedFromDate || latestRange
+      ? { pausedFromDate: primary.pausedFromDate ?? latestRange?.start ?? null }
+      : {}),
+    ...(finalRanges && finalRanges.length > 0
+      ? { pausedRanges: finalRanges }
+      : {}),
+    ...(mergedDates.length > 0 ? { pausedDates: mergedDates } : {}),
+    updatedAt: Math.max(existingUpdated, incomingUpdated),
+  };
+}
+
+function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracker | null {
   // Unwrap Room @Relation style { tracker: { ... }, entries: [...] }
   const rawObj =
     rawInput.tracker && typeof rawInput.tracker === 'object'
@@ -782,6 +1318,15 @@ function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracke
       : rawInput.habit && typeof rawInput.habit === 'object'
       ? { ...rawInput, ...(rawInput.habit as Record<string, unknown>) }
       : rawInput;
+
+  const rawId = pickDefined(rawObj.id, rawObj.trackerId, rawObj.tracker_id);
+  const rawTitle = pickDefined(rawObj.title, rawObj.name);
+  if (
+    (rawId === undefined || String(rawId).trim() === '') &&
+    (rawTitle === undefined || String(rawTitle).trim() === '')
+  ) {
+    return null;
+  }
 
   const rawType = String(pickDefined(rawObj.type, rawObj.habitType, rawObj.habit_type, 'good'));
   const rawFreq = String(
@@ -793,35 +1338,72 @@ function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracke
 
   const rawArchived = pickDefined(rawObj.isArchived, rawObj.is_archived, rawObj.archived, false);
   const rawReminder = pickDefined(rawObj.reminderEnabled, rawObj.reminder_enabled, false);
-  const rawPausedFrom = pickDefined(rawObj.pausedFromDate, rawObj.paused_from_date, null);
-  const rawPausedUntil = pickDefined(rawObj.pausedUntilDate, rawObj.paused_until_date, null);
-  const rawCreatedDate = pickDefined(rawObj.createdDate, rawObj.created_date, null);
+  const rawPausedFrom = normalizeDateString(
+    pickDefined(rawObj.pausedFromDate, rawObj.paused_from_date, null)
+  );
+  const rawPausedUntil = normalizeDateString(
+    pickDefined(rawObj.pausedUntilDate, rawObj.paused_until_date, null)
+  );
+  const rawCreatedDate = normalizeDateString(
+    pickDefined(rawObj.createdDate, rawObj.created_date, null)
+  );
   const rawPausedRanges = pickDefined(rawObj.pausedRanges, rawObj.paused_ranges, undefined);
   const rawPausedDates = pickDefined(rawObj.pausedDates, rawObj.paused_dates, undefined);
 
   const pausedRanges = Array.isArray(rawPausedRanges)
     ? rawPausedRanges
-        .filter(
-          (r): r is { start: string; end: string } =>
-            Boolean(
-              r &&
-                typeof r === 'object' &&
-                isValidDateKey((r as { start?: string }).start) &&
-                isValidDateKey((r as { end?: string }).end)
-            )
-        )
-        .map((r) => ({ start: r.start, end: r.end }))
+        .map((r) => {
+          if (!r || typeof r !== 'object') return null;
+          const start = normalizeDateString((r as { start?: unknown }).start);
+          const end = normalizeDateString((r as { end?: unknown }).end);
+          return start && end ? { start, end } : null;
+        })
+        .filter((r): r is { start: string; end: string } => r !== null)
     : undefined;
 
   const pausedDates = Array.isArray(rawPausedDates)
-    ? rawPausedDates.filter((d): d is string => typeof d === 'string' && isValidDateKey(d))
+    ? rawPausedDates
+        .map((d) => normalizeDateString(d))
+        .filter((d): d is string => d !== null)
     : undefined;
 
+  const rawSort = Number(pickDefined(rawObj.sortOrder, rawObj.sort_order, idx));
+  const sortOrder = Number.isFinite(rawSort) && rawSort >= 0 ? Math.floor(rawSort) : idx;
+
+  const rawTargetCount = Number(pickDefined(rawObj.targetCount, rawObj.target_count, 1));
+  const targetCount =
+    Number.isFinite(rawTargetCount) && rawTargetCount >= 1
+      ? Math.min(1000, Math.floor(rawTargetCount))
+      : 1;
+
+  const rawWeeklyTarget = Number(pickDefined(rawObj.weeklyTarget, rawObj.weekly_target, 7));
+  const weeklyTarget = Number.isFinite(rawWeeklyTarget)
+    ? Math.max(0, Math.min(7, Math.floor(rawWeeklyTarget)))
+    : 7;
+
+  const rawFocusMins = Number(
+    pickDefined(rawObj.defaultFocusMinutes, rawObj.default_focus_minutes, 25)
+  );
+  const defaultFocusMinutes = Number.isFinite(rawFocusMins)
+    ? Math.max(5, Math.min(180, Math.floor(rawFocusMins)))
+    : 25;
+
+  const rawUpdatedAt = Number(pickDefined(rawObj.updatedAt, rawObj.updated_at));
+  const updatedAt =
+    Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0 ? rawUpdatedAt : undefined;
+  const rawDeviceId = pickDefined(rawObj.deviceId, rawObj.device_id);
+
   return {
-    id: String(pickDefined(rawObj.id, rawObj.trackerId, rawObj.tracker_id, `habit_${Date.now()}_${idx}`)),
-    title: String(pickDefined(rawObj.title, rawObj.name, 'Untitled Habit')),
-    icon: String(pickDefined(rawObj.icon, rawObj.emoji, '✨')),
-    sortOrder: Number(pickDefined(rawObj.sortOrder, rawObj.sort_order, idx)) || idx,
+    id:
+      rawId !== undefined && String(rawId).trim() !== ''
+        ? String(rawId).trim()
+        : `habit_${Date.now()}_${idx}`,
+    title:
+      rawTitle !== undefined && String(rawTitle).trim() !== ''
+        ? String(rawTitle).trim().slice(0, 200)
+        : 'Untitled Habit',
+    icon: String(pickDefined(rawObj.icon, rawObj.emoji, '✨')).slice(0, 32) || '✨',
+    sortOrder,
     accentColor:
       (pickDefined(rawObj.accentColor, rawObj.accent_color, null) as string | null) || null,
     type:
@@ -832,10 +1414,7 @@ function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracke
     targetDays: String(
       pickDefined(rawObj.targetDays, rawObj.target_days, 'MON,TUE,WED,THU,FRI,SAT,SUN')
     ),
-    targetCount: Math.max(
-      1,
-      Number(pickDefined(rawObj.targetCount, rawObj.target_count, 1)) || 1
-    ),
+    targetCount,
     timeOfDay:
       rawTimeOfDay === 'morning' ||
       rawTimeOfDay === 'afternoon' ||
@@ -843,32 +1422,18 @@ function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracke
       rawTimeOfDay === 'anytime'
         ? rawTimeOfDay
         : 'anytime',
-    weeklyTarget: Math.max(
-      0,
-      Math.min(7, Number(pickDefined(rawObj.weeklyTarget, rawObj.weekly_target, 7)) ?? 7)
-    ),
+    weeklyTarget,
     isArchived: rawArchived === true || rawArchived === 1 || rawArchived === 'true',
     reminderEnabled: rawReminder === true || rawReminder === 1 || rawReminder === 'true',
     reminderTime: String(pickDefined(rawObj.reminderTime, rawObj.reminder_time, '21:00')),
-    pausedUntilDate:
-      typeof rawPausedUntil === 'string' && isValidDateKey(rawPausedUntil)
-        ? rawPausedUntil
-        : null,
-    ...(typeof rawPausedFrom === 'string' && isValidDateKey(rawPausedFrom)
-      ? { pausedFromDate: rawPausedFrom }
-      : {}),
+    pausedUntilDate: rawPausedUntil,
+    ...(rawPausedFrom ? { pausedFromDate: rawPausedFrom } : {}),
     ...(pausedRanges && pausedRanges.length > 0 ? { pausedRanges } : {}),
     ...(pausedDates && pausedDates.length > 0 ? { pausedDates } : {}),
-    ...(typeof rawCreatedDate === 'string' && isValidDateKey(rawCreatedDate)
-      ? { createdDate: rawCreatedDate }
-      : {}),
-    defaultFocusMinutes: Math.max(
-      5,
-      Math.min(
-        180,
-        Number(pickDefined(rawObj.defaultFocusMinutes, rawObj.default_focus_minutes, 25)) || 25
-      )
-    ),
+    ...(rawCreatedDate ? { createdDate: rawCreatedDate } : {}),
+    defaultFocusMinutes,
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+    ...(typeof rawDeviceId === 'string' && rawDeviceId ? { deviceId: rawDeviceId } : {}),
   };
 }
 
@@ -909,7 +1474,8 @@ function extractEntryFromRaw(
       rawObj.habit_id,
       fallbackTrackerId
     )
-  );
+  ).trim();
+  if (!trackerId) return null;
 
   const rawCompleted = pickDefined(rawObj.completed, rawObj.isCompleted, rawObj.is_completed);
   const rawCount = pickDefined(
@@ -918,7 +1484,10 @@ function extractEntryFromRaw(
     rawObj.completions,
     rawCompleted !== undefined ? (rawCompleted ? 1 : 0) : 1
   );
-  const count = Math.max(0, Number(rawCount) || 0);
+  const parsedCount = Number(rawCount);
+  if (!Number.isFinite(parsedCount) || parsedCount < 0) return null;
+  const count = Math.min(10000, Math.floor(parsedCount));
+
   const rawNotes = pickDefined(rawObj.notes, rawObj.note, rawObj.memo, rawObj.journal, null);
   const notes =
     rawNotes !== null && rawNotes !== undefined && String(rawNotes).length > 0
@@ -943,19 +1512,113 @@ function extractEntryFromRaw(
       ? Date.parse(rawTs)
       : new Date(`${dateString}T12:00:00`).getTime() || Date.now();
 
+  const rawUpdatedAt = Number(pickDefined(rawObj.updatedAt, rawObj.updated_at));
+  const updatedAt =
+    Number.isFinite(rawUpdatedAt) && rawUpdatedAt > 0 ? rawUpdatedAt : undefined;
+
   return {
     dateString,
     count,
     timestamp,
     notes,
     trackerId,
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+  };
+}
+
+export function computePayloadChecksum(payload: Pick<BackupPayload, 'trackers' | 'entries' | 'preferences'>): string {
+  const canonical = JSON.stringify({
+    trackers: payload.trackers.map((t) => ({ id: t.id, title: t.title, createdDate: t.createdDate ?? null })),
+    entries: payload.entries.map((e) => ({
+      t: e.trackerId,
+      d: e.dateString,
+      c: e.count,
+      n: e.notes ?? null,
+    })),
+    prefCount: Object.keys(payload.preferences).length,
+  });
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i++) {
+    hash ^= canonical.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function validateBackupPayload(payload: BackupPayload): {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+} {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (!payload || typeof payload !== 'object') {
+    errors.push('Backup payload is missing or corrupted.');
+    return { valid: false, errors, warnings };
+  }
+  if (!Array.isArray(payload.trackers) || !Array.isArray(payload.entries)) {
+    errors.push('Backup must contain valid trackers and entries lists.');
+    return { valid: false, errors, warnings };
+  }
+  if (
+    payload.trackers.length === 0 &&
+    payload.entries.length === 0 &&
+    Object.keys(payload.preferences ?? {}).length === 0
+  ) {
+    errors.push('Backup file is empty and contains no habits, logs, or settings.');
+  }
+
+  const seenTrackerIds = new Set<string>();
+  for (const t of payload.trackers) {
+    if (!t.id || !t.title) {
+      errors.push('One or more habits are missing an ID or title.');
+      break;
+    }
+    if (seenTrackerIds.has(t.id)) {
+      warnings.push(`Duplicate habit ID "${t.id}" detected and will be deduplicated.`);
+    }
+    seenTrackerIds.add(t.id);
+  }
+
+  for (const e of payload.entries) {
+    if (!isValidDateKey(e.dateString)) {
+      errors.push(`Invalid log date "${e.dateString}" detected in backup.`);
+      break;
+    }
+    if (!Number.isFinite(e.count) || e.count < 0) {
+      errors.push(`Invalid check-in count found for ${e.dateString}.`);
+      break;
+    }
+    if (!seenTrackerIds.has(e.trackerId)) {
+      warnings.push(
+        `Log for "${e.dateString}" references habit "${e.trackerId}" which is not in the backup habit list.`
+      );
+      break;
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
   };
 }
 
 export function parseBackupJson(rawText: string): ParsedBackupPreview {
-  const parsedRoot = JSON.parse(rawText);
-  if (!parsedRoot || typeof parsedRoot !== 'object') {
-    throw new Error('Invalid JSON backup file.');
+  if (!rawText || typeof rawText !== 'string' || rawText.trim().length === 0) {
+    throw new Error('Backup file is empty.');
+  }
+
+  let parsedRoot: unknown;
+  try {
+    parsedRoot = JSON.parse(rawText);
+  } catch {
+    throw new Error('Invalid JSON backup file. Please choose a valid Etcha JSON export.');
+  }
+
+  if (!parsedRoot || typeof parsedRoot !== 'object' || Array.isArray(parsedRoot)) {
+    throw new Error('Invalid JSON backup structure. Expected a backup object.');
   }
 
   // Unwrap nested container if present (e.g. { data: { trackers, entries, preferences } })
@@ -1025,10 +1688,38 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
     throw new Error('Unrecognized backup format. Expected EtchaHabitBackup JSON.');
   }
 
-  const rawTrackers: Record<string, unknown>[] = Array.isArray(rawTrackersSource)
-    ? (rawTrackersSource.filter((t) => t && typeof t === 'object') as Record<string, unknown>[])
-    : [];
-  const trackers = rawTrackers.map((t, i) => sanitizeTracker(t, i));
+  let skippedTrackers = 0;
+  let skippedEntries = 0;
+  const warnings: string[] = [];
+
+  const rawTrackersInput = Array.isArray(rawTrackersSource) ? rawTrackersSource : [];
+  if (rawTrackersSource !== undefined && !Array.isArray(rawTrackersSource)) {
+    throw new Error('Backup habits list is corrupted (expected an array).');
+  }
+
+  const rawTrackers: Record<string, unknown>[] = [];
+  const trackers: Tracker[] = [];
+  const dedupedTrackerMap = new Map<string, Tracker>();
+
+  rawTrackersInput.forEach((item, i) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      skippedTrackers++;
+      return;
+    }
+    const rawObj = item as Record<string, unknown>;
+    const sanitized = sanitizeTracker(rawObj, i);
+    if (!sanitized) {
+      skippedTrackers++;
+      return;
+    }
+    rawTrackers.push(rawObj);
+    const existing = dedupedTrackerMap.get(sanitized.id);
+    dedupedTrackerMap.set(
+      sanitized.id,
+      existing ? mergeTrackersForSyncOrImport(existing, sanitized) : sanitized
+    );
+  });
+  trackers.push(...dedupedTrackerMap.values());
 
   const fallbackTrackerId = trackers[0]?.id ?? 'imported_habit';
   const entries: HabitEntry[] = [];
@@ -1036,32 +1727,42 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
   // 1. Extract entries from top-level array or object map
   if (Array.isArray(rawEntriesSource)) {
     for (const item of rawEntriesSource) {
-      if (!item || typeof item !== 'object') continue;
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        skippedEntries++;
+        continue;
+      }
       const parsed = extractEntryFromRaw(
         item as Record<string, unknown>,
         fallbackTrackerId
       );
       if (parsed) entries.push(parsed);
+      else skippedEntries++;
     }
   } else if (rawEntriesSource && typeof rawEntriesSource === 'object') {
     // Support map formats: { "trackerId": [entries] } OR { "YYYY-MM-DD": count | entryObj }
     for (const [key, val] of Object.entries(rawEntriesSource as Record<string, unknown>)) {
       if (Array.isArray(val)) {
         for (const item of val) {
-          if (!item || typeof item !== 'object') continue;
+          if (!item || typeof item !== 'object') {
+            skippedEntries++;
+            continue;
+          }
           const parsed = extractEntryFromRaw(item as Record<string, unknown>, key);
           if (parsed) entries.push(parsed);
+          else skippedEntries++;
         }
       } else if (typeof val === 'number') {
         const ds = normalizeDateString(key);
-        if (ds) {
+        if (ds && Number.isFinite(val) && val >= 0) {
           entries.push({
             dateString: ds,
-            count: Math.max(0, val),
+            count: Math.min(10000, Math.floor(val)),
             timestamp: new Date(`${ds}T12:00:00`).getTime(),
             notes: null,
             trackerId: fallbackTrackerId,
           });
+        } else {
+          skippedEntries++;
         }
       } else if (val && typeof val === 'object') {
         const obj = val as Record<string, unknown>;
@@ -1070,13 +1771,19 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
           fallbackTrackerId
         );
         if (parsed) entries.push(parsed);
+        else skippedEntries++;
+      } else {
+        skippedEntries++;
       }
     }
+  } else if (rawEntriesSource !== undefined) {
+    throw new Error('Backup log entries field is corrupted.');
   }
 
   // 2. Also extract nested entries/logs embedded directly inside tracker objects
   rawTrackers.forEach((rawT, idx) => {
-    const tid = trackers[idx]?.id ?? fallbackTrackerId;
+    const tid =
+      sanitizeTracker(rawT, idx)?.id ?? trackers[idx]?.id ?? fallbackTrackerId;
     const nested = parseMaybeJson(
       pickDefined(
         rawT.entries,
@@ -1088,9 +1795,13 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
     );
     if (Array.isArray(nested)) {
       for (const item of nested) {
-        if (!item || typeof item !== 'object') continue;
+        if (!item || typeof item !== 'object') {
+          skippedEntries++;
+          continue;
+        }
         const parsed = extractEntryFromRaw(item as Record<string, unknown>, tid);
         if (parsed) entries.push(parsed);
+        else skippedEntries++;
       }
     }
   });
@@ -1106,7 +1817,7 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
       dedupedMap.set(key, {
         ...prev,
         count: Math.max(prev.count, e.count),
-        notes: e.notes ?? prev.notes,
+        notes: mergeEntryNotes(prev.notes, e.notes),
         timestamp: Math.max(prev.timestamp, e.timestamp),
       });
     }
@@ -1116,15 +1827,24 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
   if (trackers.length === 0 && cleanEntries.length > 0) {
     const seenIds = Array.from(new Set(cleanEntries.map((e) => e.trackerId)));
     seenIds.forEach((id, i) => {
-      trackers.push(sanitizeTracker({ id, title: i === 0 ? 'Imported Habit' : id, icon: '🌱' }, i));
+      const recovered = sanitizeTracker(
+        { id, title: i === 0 ? 'Imported Habit' : id, icon: '🌱' },
+        i
+      );
+      if (recovered) trackers.push(recovered);
     });
   }
 
   const preferences: Record<string, string> = {};
   const rawPrefs = pickDefined(data.preferences, root.preferences, data.settings);
-  if (rawPrefs && typeof rawPrefs === 'object') {
+  if (rawPrefs && typeof rawPrefs === 'object' && !Array.isArray(rawPrefs)) {
     for (const [k, v] of Object.entries(rawPrefs as Record<string, unknown>)) {
-      if (v !== undefined && v !== null) {
+      if (
+        v !== undefined &&
+        v !== null &&
+        !k.startsWith('__sync_') &&
+        k !== 'active_focus_session_json'
+      ) {
         preferences[k] = String(v);
       }
     }
@@ -1144,6 +1864,18 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
     preferences,
   };
 
+  const validation = validateBackupPayload(payload);
+  if (!validation.valid) {
+    throw new Error(validation.errors[0]);
+  }
+  warnings.push(...validation.warnings);
+  if (skippedTrackers > 0) {
+    warnings.push(`Skipped ${skippedTrackers} malformed habit record(s).`);
+  }
+  if (skippedEntries > 0) {
+    warnings.push(`Skipped ${skippedEntries} invalid or corrupted log entry record(s).`);
+  }
+
   return {
     formatLabel,
     version: payload.version,
@@ -1152,33 +1884,82 @@ export function parseBackupJson(rawText: string): ParsedBackupPreview {
     trackerCount: trackers.length,
     entryCount: cleanEntries.length,
     preferenceCount: Object.keys(preferences).length,
+    warnings,
+    skippedTrackers,
+    skippedEntries,
+    checksum: computePayloadChecksum(payload),
     payload,
   };
 }
 
 export async function applyBackupImport(
   payload: BackupPayload,
-  mode: 'merge' | 'replace'
+  mode: 'merge' | 'replace',
+  options?: { createSafetySnapshot?: boolean; snapshotLabel?: string }
 ): Promise<void> {
+  const validation = validateBackupPayload(payload);
+  if (!validation.valid) {
+    throw new Error(validation.errors[0]);
+  }
+
+  const shouldCreateSafetySnapshot =
+    mode === 'replace' && (options?.createSafetySnapshot ?? true);
+  if (shouldCreateSafetySnapshot) {
+    const existingTrackers = await db.trackers.count();
+    const existingEntries = await db.entries.count();
+    if (existingTrackers > 0 || existingEntries > 0) {
+      await createLocalSnapshot(
+        options?.snapshotLabel ??
+          `Auto safety backup before replace (${new Date().toLocaleString()})`
+      );
+    }
+  }
+
   await db.transaction(
     'rw',
-    db.trackers,
-    db.entries,
-    db.preferences,
+    [db.trackers, db.entries, db.preferences, db.syncQueue, db.tombstones],
     async () => {
+      const deviceId = await getOrCreateDeviceIdInsideTx();
+      const now = Date.now();
+
       if (mode === 'replace') {
+        const previousTrackers = await db.trackers.toArray();
+        const previousEntries = await db.entries.toArray();
+        const incomingTrackerIds = new Set(payload.trackers.map((t) => t.id));
+        const incomingEntryKeys = new Set(
+          payload.entries.map((e) => `${e.trackerId}__${e.dateString}`)
+        );
+
         await db.entries.clear();
         await db.trackers.clear();
-        if (payload.trackers.length > 0) {
-          await db.trackers.bulkPut(payload.trackers);
+
+        const stampedTrackers = payload.trackers.map((t) => ({
+          ...t,
+          updatedAt: now,
+          deviceId,
+        }));
+        const stampedEntries = payload.entries.map((e) => ({
+          ...e,
+          updatedAt: now,
+          deviceId,
+        }));
+
+        if (stampedTrackers.length > 0) {
+          await db.trackers.bulkPut(stampedTrackers);
         }
-        if (payload.entries.length > 0) {
-          await db.entries.bulkAdd(payload.entries);
+        if (stampedEntries.length > 0) {
+          await db.entries.bulkAdd(stampedEntries);
         }
+
+        // Preserve __sync_* metadata across preference reset
+        const allPrefs = await db.preferences.toArray();
+        const syncMetaRows = allPrefs.filter((p) => p.key.startsWith('__sync_'));
+
         const mergedPrefs: Record<string, string> = {
           ...DEFAULT_PREFERENCES,
           ...payload.preferences,
         };
+        delete mergedPrefs.active_focus_session_json;
         if (
           payload.trackers.length > 0 &&
           !payload.trackers.some((t) => t.id === mergedPrefs.selected_tracker_id)
@@ -1186,49 +1967,163 @@ export async function applyBackupImport(
           mergedPrefs.selected_tracker_id = payload.trackers[0].id;
         }
         await db.preferences.clear();
-        await db.preferences.bulkPut(
-          Object.entries(mergedPrefs).map(([key, value]) => ({ key, value }))
-        );
+        await db.preferences.bulkPut([
+          ...Object.entries(mergedPrefs)
+            .filter(([k]) => !k.startsWith('__sync_'))
+            .map(([key, value]) => ({ key, value })),
+          ...syncMetaRows,
+        ]);
+
+        // Enqueue sync deletes for replaced items not in incoming payload, and upserts for restored items
+        for (const prevT of previousTrackers) {
+          if (!incomingTrackerIds.has(prevT.id)) {
+            await enqueueSyncMutationInsideTx('tracker', prevT.id, 'delete', now, deviceId);
+          }
+        }
+        for (const prevE of previousEntries) {
+          const eKey = `${prevE.trackerId}__${prevE.dateString}`;
+          if (!incomingEntryKeys.has(eKey)) {
+            await enqueueSyncMutationInsideTx('entry', eKey, 'delete', now, deviceId);
+          }
+        }
+        for (const t of stampedTrackers) {
+          await enqueueSyncMutationInsideTx('tracker', t.id, 'upsert', now, deviceId);
+        }
+        for (const e of stampedEntries) {
+          await enqueueSyncMutationInsideTx(
+            'entry',
+            `${e.trackerId}__${e.dateString}`,
+            'upsert',
+            now,
+            deviceId
+          );
+        }
+        for (const [prefKey] of Object.entries(mergedPrefs)) {
+          if (SYNCABLE_PREFERENCE_KEYS.has(prefKey)) {
+            await enqueueSyncMutationInsideTx('preference', prefKey, 'upsert', now, deviceId);
+          }
+        }
       } else {
-        // Merge trackers, entries, and theme/font preferences
-        if (payload.trackers.length > 0) {
-          await db.trackers.bulkPut(payload.trackers);
+        // Non-destructive merge preserving earliest createdDate, pause ranges, and combined notes
+        const existingTrackers = await db.trackers.toArray();
+        const existingTrackerMap = new Map(existingTrackers.map((t) => [t.id, t]));
+        const trackersToPut: Tracker[] = [];
+
+        for (const incoming of payload.trackers) {
+          const prev = existingTrackerMap.get(incoming.id);
+          const merged = prev
+            ? mergeTrackersForSyncOrImport(prev, { ...incoming, updatedAt: now, deviceId })
+            : { ...incoming, updatedAt: now, deviceId };
+          trackersToPut.push({ ...merged, updatedAt: now, deviceId });
         }
-        const existing = await db.entries.toArray();
-        const existingMap = new Map<string, HabitEntry>();
-        for (const e of existing) {
-          existingMap.set(`${e.trackerId}__${e.dateString}`, e);
+
+        if (trackersToPut.length > 0) {
+          await db.trackers.bulkPut(trackersToPut);
+          for (const t of trackersToPut) {
+            await enqueueSyncMutationInsideTx('tracker', t.id, 'upsert', now, deviceId);
+          }
         }
+
+        const existingEntries = await db.entries.toArray();
+        const existingEntryMap = new Map<string, HabitEntry>();
+        for (const e of existingEntries) {
+          existingEntryMap.set(`${e.trackerId}__${e.dateString}`, e);
+        }
+
         const toAdd: HabitEntry[] = [];
         const toPut: HabitEntry[] = [];
+        const touchedKeys: string[] = [];
+
         for (const incoming of payload.entries) {
           const key = `${incoming.trackerId}__${incoming.dateString}`;
-          const prev = existingMap.get(key);
+          const prev = existingEntryMap.get(key);
+          touchedKeys.push(key);
           if (prev) {
             toPut.push({
               ...prev,
               count: Math.max(prev.count, incoming.count),
-              notes: incoming.notes ?? prev.notes,
+              notes: mergeEntryNotes(prev.notes, incoming.notes),
               timestamp: Math.max(prev.timestamp, incoming.timestamp),
+              updatedAt: now,
+              deviceId,
             });
           } else {
-            toAdd.push(incoming);
+            toAdd.push({
+              ...incoming,
+              updatedAt: now,
+              deviceId,
+            });
           }
         }
+
         if (toPut.length > 0) await db.entries.bulkPut(toPut);
         if (toAdd.length > 0) await db.entries.bulkAdd(toAdd);
+        for (const key of touchedKeys) {
+          await enqueueSyncMutationInsideTx('entry', key, 'upsert', now, deviceId);
+        }
 
         const prefKeysToMerge = Object.entries(payload.preferences).filter(
-          ([k, v]) => v !== '' && k !== 'active_focus_session_json'
+          ([k, v]) =>
+            v !== '' &&
+            k !== 'active_focus_session_json' &&
+            !k.startsWith('__sync_')
         );
         if (prefKeysToMerge.length > 0) {
           await db.preferences.bulkPut(
             prefKeysToMerge.map(([key, value]) => ({ key, value }))
           );
+          for (const [k] of prefKeysToMerge) {
+            if (SYNCABLE_PREFERENCE_KEYS.has(k)) {
+              await enqueueSyncMutationInsideTx('preference', k, 'upsert', now, deviceId);
+            }
+          }
         }
       }
     }
   );
+  notifyLocalMutation();
+}
+
+export async function clearLocalAccountDataForSwitch(
+  snapshotLabel?: string
+): Promise<LocalSnapshot | null> {
+  const trackerCount = await db.trackers.count();
+  const entryCount = await db.entries.count();
+  let snapshot: LocalSnapshot | null = null;
+  if (trackerCount > 0 || entryCount > 0) {
+    snapshot = await createLocalSnapshot(
+      snapshotLabel ?? `Account switch backup (${new Date().toLocaleString()})`
+    );
+  }
+
+  await db.transaction(
+    'rw',
+    [
+      db.trackers,
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      db.syncBaselines,
+      db.syncConflicts,
+    ],
+    async () => {
+      const deviceRow = await db.preferences.get(SYNC_META_DEVICE_ID);
+      await db.entries.clear();
+      await db.trackers.clear();
+      await db.syncQueue.clear();
+      await db.tombstones.clear();
+      await db.syncBaselines.clear();
+      await db.syncConflicts.clear();
+      await db.preferences.clear();
+      await db.preferences.bulkPut([
+        ...Object.entries(DEFAULT_PREFERENCES).map(([key, value]) => ({ key, value })),
+        ...(deviceRow ? [deviceRow] : []),
+      ]);
+    }
+  );
+  notifyLocalMutation();
+  return snapshot;
 }
 
 export async function createLocalSnapshot(name: string): Promise<LocalSnapshot> {

@@ -10,6 +10,7 @@ import {
   MainTab,
   ParsedBackupPreview,
   PreferencesMap,
+  SyncStatusSnapshot,
   Tracker,
 } from './types/etcha';
 import {
@@ -28,11 +29,18 @@ import {
   recordFocusCompletionEntry,
   reloadDemoHabit,
   saveJournalEntry,
+  saveTrackerRecord,
+  saveTrackersBulk,
   setPreference,
   setPreferencesBulk,
   toggleEntryMood,
   upsertHabitEntry,
 } from './db/database';
+import {
+  cloudSyncManager,
+  setCloudSyncDataAppliedListener,
+} from './services/cloudSync';
+import { testFirestoreConnection } from './services/firebaseClient';
 import { ThemeProvider } from './theme/ThemeProvider';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { OpticalGlassFilters } from './components/OpticalGlassFilters';
@@ -84,10 +92,13 @@ export default function App() {
   const [snapshots, setSnapshots] = useState<LocalSnapshot[]>([]);
   const [activeTab, setActiveTab] = useState<MainTab>('home');
 
-  // Celebrations, Errors & Undo
+  // Celebrations, Errors, Sync & Undo
   const [burstKey, setBurstKey] = useState(0);
   const [burstAccent, setBurstAccent] = useState<string | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() =>
+    cloudSyncManager.getSnapshot()
+  );
   const checkInCoordinatorRef = useRef(createCheckInUndoCoordinator());
   const [undoState, setUndoState] = useState<UndoMutationRecord | null>(null);
 
@@ -132,6 +143,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void testFirestoreConnection();
+    setCloudSyncDataAppliedListener(() => reloadFromDb());
+    const unsubSync = cloudSyncManager.subscribe(setSyncStatus);
+
     void reloadFromDb()
       .then((data) => {
         if (data.preferences.active_focus_session_json) {
@@ -158,12 +173,20 @@ export default function App() {
             // ignore malformed saved session
           }
         }
+        cloudSyncManager.start();
         setReady(true);
       })
       .catch((err) => {
         reportDbError(err, 'Unable to initialize local database.');
+        cloudSyncManager.start();
         setReady(true);
       });
+
+    return () => {
+      unsubSync();
+      setCloudSyncDataAppliedListener(null);
+      cloudSyncManager.stop();
+    };
   }, [reloadFromDb, reportDbError]);
 
   // Detect incoming #etcha-sync=... URL hash from QR / link transfer
@@ -530,8 +553,7 @@ export default function App() {
         sortOrder: nextOrder,
         createdDate: saved.createdDate ?? effectiveToday,
       };
-      await db.trackers.put(toPut);
-      const nextList = await db.trackers.orderBy('sortOrder').toArray();
+      const nextList = await saveTrackerRecord(toPut);
       setTrackers(nextList);
       if (!exists) {
         await updatePref('selected_tracker_id', toPut.id);
@@ -545,8 +567,10 @@ export default function App() {
 
   const handleArchiveToggle = async (tracker: Tracker) => {
     try {
-      await db.trackers.put({ ...tracker, isArchived: !tracker.isArchived });
-      const nextList = await db.trackers.orderBy('sortOrder').toArray();
+      const nextList = await saveTrackerRecord({
+        ...tracker,
+        isArchived: !tracker.isArchived,
+      });
       setTrackers(nextList);
       if (!tracker.isArchived && prefs.selected_tracker_id === tracker.id) {
         const nextActive = nextList.find((t) => !t.isArchived)?.id ?? '';
@@ -589,11 +613,11 @@ export default function App() {
       if (idx < 0 || swapIdx < 0 || swapIdx >= active.length) return;
       const a = active[idx];
       const b = active[swapIdx];
-      await db.trackers.bulkPut([
+      const nextList = await saveTrackersBulk([
         { ...a, sortOrder: b.sortOrder },
         { ...b, sortOrder: a.sortOrder },
       ]);
-      setTrackers(await db.trackers.orderBy('sortOrder').toArray());
+      setTrackers(nextList);
       setDbError(null);
     } catch (err) {
       reportDbError(err, 'Unable to reorder habits.');
@@ -675,6 +699,7 @@ export default function App() {
         focusActive={focusSession.isRunning}
         isSupporter={prefs.is_supporter === 'true'}
         supporterBadgeEnabled={prefs.supporter_badge_enabled !== 'false'}
+        syncStatus={syncStatus}
       >
         {dbError && (
           <div
@@ -779,6 +804,7 @@ export default function App() {
             prefs={prefs}
             archivedCount={archivedTrackers.length}
             hasDemoHabit={trackers.some((t) => t.id === 'sample_mindful')}
+            syncStatus={syncStatus}
             onUpdatePref={(k, v) => void updatePref(k, v)}
             onOpenThemeStudio={() => setShowThemeStudio(true)}
             onOpenTypographyStudio={() => setShowTypographyStudio(true)}
@@ -978,7 +1004,9 @@ export default function App() {
           }}
           onRestoreSnapshot={async (snap) => {
             const preview = parseBackupJson(snap.payloadJson);
-            await applyBackupImport(preview.payload, 'replace');
+            await applyBackupImport(preview.payload, 'replace', {
+              snapshotLabel: `Before restoring "${snap.name}"`,
+            });
             await reloadFromDb();
           }}
           onDeleteSnapshot={async (id) => {
@@ -997,6 +1025,13 @@ export default function App() {
       {showSyncModal && (
         <CrossDeviceSyncModal
           initialPreview={incomingSyncPreview}
+          syncStatus={syncStatus}
+          onSyncNow={() => cloudSyncManager.syncNow({ force: true })}
+          onResolveConflict={(id, choice) =>
+            cloudSyncManager.resolveConflict(id, choice)
+          }
+          onConfirmAccountSwitch={() => cloudSyncManager.confirmAccountSwitch()}
+          onCancelAccountSwitch={() => cloudSyncManager.cancelAccountSwitch()}
           onApplyImport={async (preview: ParsedBackupPreview, mode) => {
             await applyBackupImport(preview.payload, mode);
             await reloadFromDb();

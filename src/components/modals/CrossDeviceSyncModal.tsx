@@ -1,24 +1,34 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Cloud,
   CloudUpload,
   Copy,
   Download,
+  GitMerge,
   Link2,
   LogOut,
   QrCode,
   RefreshCw,
   ShieldAlert,
   Trash2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { User } from 'firebase/auth';
-import { ParsedBackupPreview } from '../../types/etcha';
+import {
+  HabitEntry,
+  ParsedBackupPreview,
+  SyncConflict,
+  SyncStatusSnapshot,
+  Tracker,
+} from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { buildBackupPayload, parseBackupJson } from '../../db/database';
+import { cloudSyncManager } from '../../services/cloudSync';
 import {
   CLOUD_BACKUP_FILENAME,
   deleteDriveBackup,
@@ -35,6 +45,14 @@ import { decodeSyncInput, encodeSyncPayload } from '../../utils/syncLink';
 
 interface CrossDeviceSyncModalProps {
   initialPreview?: ParsedBackupPreview | null;
+  syncStatus: SyncStatusSnapshot;
+  onSyncNow: () => Promise<SyncStatusSnapshot>;
+  onResolveConflict: (
+    conflictId: string,
+    choice: 'local' | 'remote' | 'merge'
+  ) => Promise<void>;
+  onConfirmAccountSwitch: () => Promise<void>;
+  onCancelAccountSwitch: () => Promise<void>;
   onApplyImport: (
     preview: ParsedBackupPreview,
     mode: 'merge' | 'replace'
@@ -51,6 +69,11 @@ type PendingDriveConfirm =
 
 export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   initialPreview = null,
+  syncStatus,
+  onSyncNow,
+  onResolveConflict,
+  onConfirmAccountSwitch,
+  onCancelAccountSwitch,
   onApplyImport,
   onClose,
 }) => {
@@ -61,8 +84,17 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   const [importPreview, setImportPreview] = useState<ParsedBackupPreview | null>(
     initialPreview
   );
+  const [confirmReplaceImport, setConfirmReplaceImport] = useState(false);
+  const [isApplyingImport, setIsApplyingImport] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Cloud conflicts state
+  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
+  const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(
+    null
+  );
+  const [isAccountActionBusy, setIsAccountActionBusy] = useState(false);
 
   // Google Drive state
   const [needsAuth, setNeedsAuth] = useState<boolean>(() => !getAccessToken());
@@ -85,19 +117,35 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   const [copiedWhich, setCopiedWhich] = useState<'url' | 'code' | null>(null);
   const [pasteInput, setPasteInput] = useState('');
 
+  const loadConflicts = useCallback(async () => {
+    try {
+      const list = await cloudSyncManager.listConflicts();
+      setConflicts(list);
+    } catch {
+      // ignore read errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConflicts();
+  }, [loadConflicts, syncStatus.conflictCount, syncStatus.state]);
+
   const refreshDriveFiles = useCallback(async (accessToken: string) => {
     setIsDriveBusy(true);
     setErrorMessage(null);
     try {
       const files = await listDriveBackups(accessToken);
       setDriveFiles(files);
+      return files;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to list Google Drive backups.';
+      const msg =
+        err instanceof Error ? err.message : 'Unable to list Google Drive backups.';
       if (msg.includes('(401)')) {
         setToken(null);
         setNeedsAuth(true);
       }
       setErrorMessage(msg);
+      return null;
     } finally {
       setIsDriveBusy(false);
     }
@@ -176,28 +224,35 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   };
 
   const handleGoogleLogout = async () => {
+    setErrorMessage(null);
     await logoutGoogle();
     setUser(null);
     setToken(null);
     setDriveFiles([]);
     setNeedsAuth(true);
-    setStatusMessage('Signed out of Google Drive.');
+    setStatusMessage('Signed out of Google account.');
   };
 
-  const executeDriveUpload = async (existingFileId?: string) => {
+  const executeDriveUpload = async (
+    existingFileId?: string,
+    customFileName?: string
+  ) => {
     if (!token) {
       setNeedsAuth(true);
       return;
     }
     setIsDriveBusy(true);
     setErrorMessage(null);
+    setStatusMessage(null);
     try {
       const payload = await buildBackupPayload();
-      await uploadDriveBackup(token, payload, existingFileId);
+      const uploaded = await uploadDriveBackup(token, payload, existingFileId, {
+        fileName: customFileName,
+      });
       setStatusMessage(
         existingFileId
-          ? `Updated ${CLOUD_BACKUP_FILENAME} in Google Drive.`
-          : `Saved ${CLOUD_BACKUP_FILENAME} to Google Drive.`
+          ? `Updated ${uploaded.name} in Google Drive.`
+          : `Saved ${uploaded.name} to Google Drive.`
       );
       setPendingConfirm(null);
       await refreshDriveFiles(token);
@@ -213,13 +268,27 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
     }
   };
 
-  const handleSyncToDriveClick = () => {
-    const existing = driveFiles.find((f) => f.name === CLOUD_BACKUP_FILENAME);
+  const handleSyncToDriveClick = async () => {
+    if (!token) {
+      setNeedsAuth(true);
+      return;
+    }
+    // Refresh list first so we never rely on stale driveFiles when checking for overwrites
+    const latestFiles = (await refreshDriveFiles(token)) ?? driveFiles;
+    const existing = latestFiles.find((f) => f.name === CLOUD_BACKUP_FILENAME);
     if (existing) {
       setPendingConfirm({ type: 'overwrite', file: existing });
     } else {
-      void executeDriveUpload();
+      await executeDriveUpload();
     }
+  };
+
+  const handleSaveDriveSnapshot = async () => {
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .slice(0, 19);
+    await executeDriveUpload(undefined, `etcha-snapshot-${stamp}.json`);
   };
 
   const handlePullDriveFile = async (file: DriveBackupFile) => {
@@ -229,6 +298,8 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
     }
     setIsDriveBusy(true);
     setErrorMessage(null);
+    setStatusMessage(null);
+    setConfirmReplaceImport(false);
     try {
       const jsonText = await downloadDriveBackup(token, file.id);
       const preview = parseBackupJson(jsonText);
@@ -239,6 +310,7 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
         setToken(null);
         setNeedsAuth(true);
       }
+      setImportPreview(null);
       setErrorMessage(msg);
     } finally {
       setIsDriveBusy(false);
@@ -252,6 +324,7 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
     }
     setIsDriveBusy(true);
     setErrorMessage(null);
+    setStatusMessage(null);
     try {
       await deleteDriveBackup(token, file.id);
       setStatusMessage(`Deleted "${file.name}" from Google Drive.`);
@@ -270,13 +343,66 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   };
 
   const handleConfirmImport = async (mode: 'merge' | 'replace') => {
-    if (!importPreview) return;
-    await onApplyImport(importPreview, mode);
-    setStatusMessage(
-      `Synced ${importPreview.trackerCount} habits & ${importPreview.entryCount} logs (${mode}).`
-    );
-    setImportPreview(null);
-    setSyncData(null);
+    if (!importPreview || isApplyingImport) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setIsApplyingImport(true);
+    try {
+      await onApplyImport(importPreview, mode);
+      setStatusMessage(
+        mode === 'replace'
+          ? `Restored ${importPreview.trackerCount} habits & ${importPreview.entryCount} logs (safety snapshot created first).`
+          : `Merged ${importPreview.trackerCount} habits & ${importPreview.entryCount} logs cleanly.`
+      );
+      setImportPreview(null);
+      setConfirmReplaceImport(false);
+      setSyncData(null);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to apply backup restore.'
+      );
+    } finally {
+      setIsApplyingImport(false);
+    }
+  };
+
+  const handleManualSyncNow = async () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    const next = await onSyncNow();
+    if (next.state === 'synced') {
+      setStatusMessage('Cloud sync complete. All changes are up to date.');
+    } else if (next.state === 'offline_queued') {
+      setStatusMessage(
+        `Offline: ${next.pendingCount} change(s) queued and will sync automatically when online.`
+      );
+    } else if (next.state === 'conflict') {
+      setErrorMessage(
+        `${next.conflictCount} sync conflict(s) require your choice below.`
+      );
+    } else if (next.state === 'error' && next.lastError) {
+      setErrorMessage(next.lastError);
+    }
+  };
+
+  const handleResolveOneConflict = async (
+    conflictId: string,
+    choice: 'local' | 'remote' | 'merge'
+  ) => {
+    setResolvingConflictId(conflictId);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await onResolveConflict(conflictId, choice);
+      await loadConflicts();
+      setStatusMessage('Conflict resolved and queued for cloud sync.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to resolve conflict.'
+      );
+    } finally {
+      setResolvingConflictId(null);
+    }
   };
 
   const handleCopy = async (value: string, which: 'url' | 'code') => {
@@ -291,6 +417,7 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
 
   const handleDecodePaste = async () => {
     setErrorMessage(null);
+    setConfirmReplaceImport(false);
     try {
       const jsonText = await decodeSyncInput(pasteInput);
       const parsed = parseBackupJson(jsonText);
@@ -310,6 +437,48 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
     return `${(n / 1024).toFixed(1)} KB`;
   };
 
+  const renderConflictDataSummary = (conflict: SyncConflict, side: 'local' | 'remote') => {
+    const deleted = side === 'local' ? conflict.localDeleted : conflict.remoteDeleted;
+    if (deleted) {
+      return <span className="text-red-500 font-semibold">Deleted</span>;
+    }
+    if (conflict.entityType === 'tracker') {
+      const t = (side === 'local' ? conflict.localData : conflict.remoteData) as Tracker | null;
+      if (!t) return <span>Unavailable</span>;
+      return (
+        <span>
+          {t.icon} {t.title} · {t.frequencyType} · target {t.targetCount}/day
+          {t.isArchived ? ' · archived' : ''}
+        </span>
+      );
+    }
+    const e = (side === 'local' ? conflict.localData : conflict.remoteData) as HabitEntry | null;
+    if (!e) return <span>Unavailable</span>;
+    return (
+      <span>
+        Count: {e.count}
+        {e.notes ? ` · Note: "${e.notes.slice(0, 60)}${e.notes.length > 60 ? '...' : ''}"` : ''}
+      </span>
+    );
+  };
+
+  const cloudStatusLabel =
+    syncStatus.state === 'signed_out'
+      ? 'Not signed in'
+      : syncStatus.state === 'account_mismatch'
+      ? 'Account switch confirmation needed'
+      : syncStatus.state === 'conflict'
+      ? `${syncStatus.conflictCount} conflict(s) to resolve`
+      : syncStatus.state === 'syncing'
+      ? 'Syncing with cloud...'
+      : syncStatus.state === 'offline_queued'
+      ? `Offline (${syncStatus.pendingCount} pending)`
+      : syncStatus.state === 'error'
+      ? 'Sync error (changes kept locally)'
+      : syncStatus.pendingCount > 0
+      ? `${syncStatus.pendingCount} change(s) pending`
+      : 'All devices synced';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-sm"
@@ -326,10 +495,10 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
         >
           <div>
             <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
-              Cross-Device Sync
+              Cross-Device Sync &amp; Cloud
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>
-              Sync habits & logs via Google Drive or instant QR / link transfer
+              Automatic Firestore sync, Google Drive backups, and instant QR / link transfer
             </p>
           </div>
           <button
@@ -343,6 +512,207 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Live Cloud Sync Status Banner */}
+          <div className="rounded-2xl p-4 glass-elevated space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  {!syncStatus.isOnline ? (
+                    <WifiOff className="h-4 w-4 text-amber-500 shrink-0" />
+                  ) : (
+                    <Cloud className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
+                  )}
+                  <h3 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                    Cloud Sync Status: {cloudStatusLabel}
+                  </h3>
+                </div>
+                <p className="text-xs mt-0.5 truncate" style={{ color: theme.textSecondary }}>
+                  {syncStatus.uid
+                    ? `Account: ${syncStatus.email || syncStatus.uid}${
+                        syncStatus.lastSyncedAt
+                          ? ` · Last synced ${new Date(syncStatus.lastSyncedAt).toLocaleString()}`
+                          : ''
+                      }`
+                    : 'Sign in below to enable automatic cross-device cloud sync'}
+                </p>
+              </div>
+
+              {syncStatus.uid && syncStatus.state !== 'account_mismatch' && (
+                <button
+                  onClick={() => void handleManualSyncNow()}
+                  disabled={syncStatus.state === 'syncing' || !syncStatus.isOnline}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-50"
+                  style={{ backgroundColor: theme.primary, color: onPrimary }}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${
+                      syncStatus.state === 'syncing' ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>
+                    {syncStatus.state === 'syncing'
+                      ? 'Syncing...'
+                      : syncStatus.state === 'error'
+                      ? 'Retry Sync'
+                      : 'Sync Now'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {syncStatus.lastError && syncStatus.state === 'error' && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-medium text-red-500"
+              >
+                {syncStatus.lastError}
+              </div>
+            )}
+
+            {/* Account Switch Isolation Prompt */}
+            {syncStatus.state === 'account_mismatch' && syncStatus.accountMismatch && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <ShieldAlert className="h-5 w-5 shrink-0 text-amber-500 mt-0.5" />
+                  <div className="space-y-1 text-xs">
+                    <p className="font-bold" style={{ color: theme.textPrimary }}>
+                      Preventing cross-account data mixing
+                    </p>
+                    <p style={{ color: theme.textSecondary }}>
+                      This browser currently stores local habits from{' '}
+                      <strong>
+                        {syncStatus.accountMismatch.previousEmail ||
+                          syncStatus.accountMismatch.previousUid}
+                      </strong>
+                      , and you signed in as{' '}
+                      <strong>
+                        {syncStatus.accountMismatch.incomingEmail ||
+                          syncStatus.accountMismatch.incomingUid}
+                      </strong>
+                      . Cloud sync is paused until you choose how to proceed.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    onClick={async () => {
+                      setIsAccountActionBusy(true);
+                      try {
+                        await onCancelAccountSwitch();
+                        setStatusMessage('Signed out to keep your existing local data intact.');
+                      } finally {
+                        setIsAccountActionBusy(false);
+                      }
+                    }}
+                    disabled={isAccountActionBusy}
+                    className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    Sign Out &amp; Keep Current Data
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setIsAccountActionBusy(true);
+                      setErrorMessage(null);
+                      try {
+                        await onConfirmAccountSwitch();
+                        setStatusMessage(
+                          'Saved local restore point for previous account and switched cleanly.'
+                        );
+                      } catch (err) {
+                        setErrorMessage(
+                          err instanceof Error ? err.message : 'Account switch failed.'
+                        );
+                      } finally {
+                        setIsAccountActionBusy(false);
+                      }
+                    }}
+                    disabled={isAccountActionBusy}
+                    className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-bold"
+                    style={{ backgroundColor: theme.primary, color: onPrimary }}
+                  >
+                    {isAccountActionBusy
+                      ? 'Switching...'
+                      : 'Save Snapshot & Switch Account'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Conflict Resolution List */}
+            {conflicts.length > 0 && (
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-500">
+                  <GitMerge className="h-4 w-4" />
+                  <span>
+                    {conflicts.length} Sync Conflict{conflicts.length === 1 ? '' : 's'} — Choose Version to Keep
+                  </span>
+                </div>
+                {conflicts.map((conflict) => (
+                  <div
+                    key={conflict.id}
+                    className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 space-y-2.5"
+                  >
+                    <div>
+                      <p className="text-xs font-bold" style={{ color: theme.textPrimary }}>
+                        {conflict.title}
+                      </p>
+                      <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+                        {conflict.reason}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                      <div className="rounded-lg p-2 glass-subtle">
+                        <p className="font-semibold" style={{ color: accentSafe }}>
+                          This Device
+                        </p>
+                        <p style={{ color: theme.textPrimary }}>
+                          {renderConflictDataSummary(conflict, 'local')}
+                        </p>
+                      </div>
+                      <div className="rounded-lg p-2 glass-subtle">
+                        <p className="font-semibold" style={{ color: accentSafe }}>
+                          Cloud Version
+                        </p>
+                        <p style={{ color: theme.textPrimary }}>
+                          {renderConflictDataSummary(conflict, 'remote')}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => void handleResolveOneConflict(conflict.id, 'local')}
+                        disabled={resolvingConflictId === conflict.id}
+                        className="min-h-[34px] flex-1 rounded-xl px-3 py-1 text-xs font-bold"
+                        style={{ backgroundColor: theme.primary, color: onPrimary }}
+                      >
+                        Keep This Device
+                      </button>
+                      <button
+                        onClick={() => void handleResolveOneConflict(conflict.id, 'remote')}
+                        disabled={resolvingConflictId === conflict.id}
+                        className="min-h-[34px] flex-1 rounded-xl px-3 py-1 text-xs font-semibold glass-subtle"
+                        style={{ color: theme.textPrimary }}
+                      >
+                        Keep Cloud
+                      </button>
+                      {!conflict.localDeleted && !conflict.remoteDeleted && (
+                        <button
+                          onClick={() => void handleResolveOneConflict(conflict.id, 'merge')}
+                          disabled={resolvingConflictId === conflict.id}
+                          className="min-h-[34px] flex-1 rounded-xl px-3 py-1 text-xs font-semibold glass-subtle"
+                          style={{ color: accentSafe }}
+                        >
+                          Smart Merge
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Sub-tabs */}
           <div className="grid grid-cols-2 gap-1 rounded-2xl p-1 glass-subtle">
             <button
@@ -354,7 +724,7 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
               }}
             >
               <Cloud className="h-4 w-4" />
-              <span>Google Drive Sync</span>
+              <span>Google Account &amp; Drive</span>
             </button>
             <button
               onClick={() => setTab('qr')}
@@ -379,7 +749,10 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
           )}
 
           {errorMessage && (
-            <div className="rounded-2xl bg-red-500/15 px-4 py-3 text-xs font-semibold text-red-500">
+            <div
+              role="alert"
+              className="rounded-2xl bg-red-500/15 px-4 py-3 text-xs font-semibold text-red-500"
+            >
               {errorMessage}
             </div>
           )}
@@ -400,9 +773,9 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                   </h3>
                   <p className="text-xs leading-relaxed" style={{ color: theme.textSecondary }}>
                     {pendingConfirm.type === 'overwrite'
-                      ? `This will update your existing cloud backup last modified ${new Date(
+                      ? `This will replace your cloud backup last modified ${new Date(
                           pendingConfirm.file.modifiedTime
-                        ).toLocaleString()} with this device's current habits, logs, and settings.`
+                        ).toLocaleString()} with this device's current data. Or use "Save Snapshot Copy" to keep the previous file too.`
                       : `This will permanently remove "${pendingConfirm.file.name}" from your Google Drive app backups.`}
                   </p>
                 </div>
@@ -416,6 +789,16 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                 >
                   Cancel
                 </button>
+                {pendingConfirm.type === 'overwrite' && (
+                  <button
+                    onClick={() => void handleSaveDriveSnapshot()}
+                    disabled={isDriveBusy}
+                    className="min-h-[38px] rounded-xl px-4 py-1.5 text-xs font-semibold glass-subtle"
+                    style={{ color: accentSafe }}
+                  >
+                    Save Snapshot Copy
+                  </button>
+                )}
                 <button
                   onClick={() =>
                     pendingConfirm.type === 'overwrite'
@@ -448,7 +831,11 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                   Confirm Incoming Sync
                 </h3>
                 <button
-                  onClick={() => setImportPreview(null)}
+                  onClick={() => {
+                    setImportPreview(null);
+                    setConfirmReplaceImport(false);
+                  }}
+                  disabled={isApplyingImport}
                   className="text-xs font-semibold"
                   style={{ color: theme.textSecondary }}
                 >
@@ -461,6 +848,11 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                   <p className="font-bold truncate" style={{ color: theme.textPrimary }}>
                     {importPreview.deviceName}
                   </p>
+                  {importPreview.checksum && (
+                    <p className="text-[11px] font-mono" style={{ color: theme.textSecondary }}>
+                      Checksum: {importPreview.checksum}
+                    </p>
+                  )}
                 </div>
                 <div className="rounded-xl p-2.5 glass-subtle">
                   <span style={{ color: theme.textSecondary }}>Contents</span>
@@ -474,21 +866,60 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                   Note: This incoming backup contains 0 habit log entries (only settings/habits).
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => void handleConfirmImport('merge')}
-                  className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold"
-                  style={{ backgroundColor: theme.primary, color: onPrimary }}
-                >
-                  Merge Into This Device
-                </button>
-                <button
-                  onClick={() => void handleConfirmImport('replace')}
-                  className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold glass-subtle text-red-500"
-                >
-                  Replace All Local Data
-                </button>
-              </div>
+              {importPreview.warnings && importPreview.warnings.length > 0 && (
+                <div className="rounded-xl bg-amber-500/12 p-3 text-xs text-amber-600 dark:text-amber-400 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Validation Notes</span>
+                  </div>
+                  {importPreview.warnings.map((w, i) => (
+                    <p key={i}>• {w}</p>
+                  ))}
+                </div>
+              )}
+
+              {!confirmReplaceImport ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void handleConfirmImport('merge')}
+                    disabled={isApplyingImport}
+                    className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold"
+                    style={{ backgroundColor: theme.primary, color: onPrimary }}
+                  >
+                    {isApplyingImport ? 'Merging...' : 'Merge Into This Device'}
+                  </button>
+                  <button
+                    onClick={() => setConfirmReplaceImport(true)}
+                    disabled={isApplyingImport}
+                    className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold glass-subtle text-red-500"
+                  >
+                    Replace All Local Data...
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 space-y-2.5">
+                  <p className="text-xs leading-relaxed" style={{ color: theme.textPrimary }}>
+                    Replacing will overwrite local habits and logs not present in this backup. An automatic safety restore point will be saved first.
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      onClick={() => setConfirmReplaceImport(false)}
+                      disabled={isApplyingImport}
+                      className="min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold glass-subtle"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      Back
+                    </button>
+                    <button
+                      onClick={() => void handleConfirmImport('replace')}
+                      disabled={isApplyingImport}
+                      className="min-h-[36px] rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white"
+                    >
+                      {isApplyingImport ? 'Replacing...' : 'Confirm Replace All'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -508,20 +939,19 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                   <div className="space-y-1">
                     <h3 className="text-base font-bold" style={{ color: theme.textPrimary }}>
                       {user
-                        ? `Reconnect Google Drive (${user.email})`
-                        : 'Connect Google Drive'}
+                        ? `Connect Google Drive (${user.email})`
+                        : 'Sign in with Google'}
                     </h3>
                     <p
                       className="mx-auto max-w-md text-xs leading-relaxed"
                       style={{ color: theme.textSecondary }}
                     >
-                      Save and sync your Etcha backups securely in your own Google Drive
-                      across desktop and mobile browsers. Etcha only requests permission to
-                      manage files it creates.
+                      Signing in with Google enables both automatic Firestore cloud sync and
+                      encrypted personal backups in Google Drive (Etcha only accesses files it creates).
                     </p>
                   </div>
 
-                  <div className="flex justify-center pt-1">
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                     <button
                       onClick={() => void handleGoogleLogin()}
                       disabled={isLoggingIn}
@@ -559,6 +989,16 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                         </span>
                       </div>
                     </button>
+
+                    {user && (
+                      <button
+                        onClick={() => void handleGoogleLogout()}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold glass-subtle text-red-500"
+                      >
+                        <LogOut className="h-4 w-4" />
+                        <span>Sign Out</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -584,13 +1024,13 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
 
                     <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={handleSyncToDriveClick}
+                        onClick={() => void handleSyncToDriveClick()}
                         disabled={isDriveBusy}
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold shadow-sm"
                         style={{ backgroundColor: theme.primary, color: onPrimary }}
                       >
                         <CloudUpload className="h-4 w-4" />
-                        <span>{isDriveBusy ? 'Syncing...' : 'Save to Drive'}</span>
+                        <span>{isDriveBusy ? 'Working...' : 'Save to Drive'}</span>
                       </button>
 
                       <button
@@ -615,14 +1055,24 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
 
                   {/* Cloud Backups List */}
                   <div className="space-y-2.5">
-                    <h3 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                      Cloud Backups in Google Drive
-                    </h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                        Backups in Google Drive
+                      </h3>
+                      <button
+                        onClick={() => void handleSaveDriveSnapshot()}
+                        disabled={isDriveBusy}
+                        className="text-xs font-semibold"
+                        style={{ color: accentSafe }}
+                      >
+                        + Save Timestamped Snapshot
+                      </button>
+                    </div>
 
                     {driveFiles.length === 0 ? (
                       <div className="rounded-2xl p-6 text-center glass-subtle">
                         <p className="text-xs" style={{ color: theme.textSecondary }}>
-                          No Etcha cloud backups found yet. Click <strong>Save to Drive</strong> above
+                          No Etcha Drive backups found yet. Click <strong>Save to Drive</strong> above
                           to upload your current habits and logs.
                         </p>
                       </div>
