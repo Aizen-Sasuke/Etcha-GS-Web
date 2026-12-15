@@ -12,6 +12,7 @@ import {
   formatNotesWithMood,
   getEffectiveTodayDate,
   normalizeFrequencyType,
+  parseMoodFromNotes,
 } from '../utils/habits';
 
 export const DEFAULT_PREFERENCES: PreferencesMap = {
@@ -282,6 +283,372 @@ export async function setPreferencesBulk(
     value: String(value ?? ''),
   }));
   await db.preferences.bulkPut(rows);
+}
+
+// Serialized mutation queue ensures concurrent check-ins, journal edits, deletions,
+// and Undo operations execute strictly in FIFO order against persisted Dexie state.
+let entryMutationQueue: Promise<unknown> = Promise.resolve();
+
+function serializeEntryMutation<T>(task: () => Promise<T>): Promise<T> {
+  const next = entryMutationQueue.then(task, task);
+  entryMutationQueue = next.catch(() => undefined);
+  return next;
+}
+
+async function upsertEntryInsideTx(
+  trackerId: string,
+  dateString: string,
+  count: number,
+  notes: string | null,
+  existing?: HabitEntry
+): Promise<HabitEntry | null> {
+  const normalizedCount = Math.max(0, count);
+  const hasNotes = Boolean(notes && notes.trim());
+
+  if (normalizedCount <= 0 && !hasNotes) {
+    if (existing?.id !== undefined) {
+      await db.entries.delete(existing.id);
+    }
+    return null;
+  }
+
+  if (existing?.id !== undefined) {
+    const updated: HabitEntry = {
+      ...existing,
+      count: normalizedCount,
+      notes,
+      timestamp: Date.now(),
+    };
+    await db.entries.put(updated);
+    return updated;
+  }
+
+  const created: HabitEntry = {
+    trackerId,
+    dateString,
+    count: normalizedCount,
+    notes,
+    timestamp: Date.now(),
+  };
+  const id = await db.entries.add(created);
+  return { ...created, id };
+}
+
+export async function upsertHabitEntry(
+  trackerId: string,
+  dateString: string,
+  count: number,
+  notes: string | null
+): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const existing = await db.entries
+        .where('[trackerId+dateString]')
+        .equals([trackerId, dateString])
+        .first();
+      const entry = await upsertEntryInsideTx(
+        trackerId,
+        dateString,
+        count,
+        notes,
+        existing
+      );
+      const entries = await db.entries.toArray();
+      return { entry, entries };
+    })
+  );
+}
+
+export async function quickCheckInEntry(
+  trackerId: string,
+  dateString: string,
+  moodOverride?: string | null
+): Promise<{
+  entry: HabitEntry;
+  prevEntry: HabitEntry | null;
+  entries: HabitEntry[];
+}> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const existing = await db.entries
+        .where('[trackerId+dateString]')
+        .equals([trackerId, dateString])
+        .first();
+      const prevEntry: HabitEntry | null = existing ? { ...existing } : null;
+      const nextCount = (existing?.count ?? 0) + 1;
+      let nextNotes = existing?.notes ?? null;
+      if (moodOverride !== undefined && moodOverride !== null) {
+        const parsed = parseMoodFromNotes(existing?.notes);
+        nextNotes = formatNotesWithMood(moodOverride, parsed.text);
+      }
+      const saved = await upsertEntryInsideTx(
+        trackerId,
+        dateString,
+        nextCount,
+        nextNotes,
+        existing
+      );
+      if (!saved) {
+        throw new Error('Failed to persist check-in entry.');
+      }
+      const entries = await db.entries.toArray();
+      return { entry: saved, prevEntry, entries };
+    })
+  );
+}
+
+export async function undoEntryMutation(
+  trackerId: string,
+  dateString: string,
+  prevEntry: HabitEntry | null
+): Promise<{ restoredEntry: HabitEntry | null; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const current = await db.entries
+        .where('[trackerId+dateString]')
+        .equals([trackerId, dateString])
+        .first();
+
+      let restoredEntry: HabitEntry | null = null;
+      if (!prevEntry) {
+        if (current?.id !== undefined) {
+          await db.entries.delete(current.id);
+        }
+      } else if (current?.id !== undefined) {
+        restoredEntry = { ...prevEntry, id: current.id };
+        await db.entries.put(restoredEntry);
+      } else {
+        const toAdd: HabitEntry = {
+          trackerId: prevEntry.trackerId,
+          dateString: prevEntry.dateString,
+          count: prevEntry.count,
+          timestamp: prevEntry.timestamp,
+          notes: prevEntry.notes,
+        };
+        const id = await db.entries.add(toAdd);
+        restoredEntry = { ...toAdd, id };
+      }
+
+      const entries = await db.entries.toArray();
+      return { restoredEntry, entries };
+    })
+  );
+}
+
+export async function saveJournalEntry(
+  trackerId: string,
+  dateString: string,
+  notes: string | null
+): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const existing = await db.entries
+        .where('[trackerId+dateString]')
+        .equals([trackerId, dateString])
+        .first();
+      const preservedCount = existing?.count ?? 0;
+      const entry = await upsertEntryInsideTx(
+        trackerId,
+        dateString,
+        preservedCount,
+        notes,
+        existing
+      );
+      const entries = await db.entries.toArray();
+      return { entry, entries };
+    })
+  );
+}
+
+export async function toggleEntryMood(
+  trackerId: string,
+  dateString: string,
+  emoji: string
+): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const existing = await db.entries
+        .where('[trackerId+dateString]')
+        .equals([trackerId, dateString])
+        .first();
+      const parsed = parseMoodFromNotes(existing?.notes);
+      const nextMood = parsed.mood === emoji ? null : emoji;
+      const nextNotes = formatNotesWithMood(nextMood, parsed.text);
+      const entry = await upsertEntryInsideTx(
+        trackerId,
+        dateString,
+        existing?.count ?? 0,
+        nextNotes,
+        existing
+      );
+      const entries = await db.entries.toArray();
+      return { entry, entries };
+    })
+  );
+}
+
+export async function recordFocusCompletionEntry(
+  trackerId: string,
+  dateString: string,
+  minutes: number
+): Promise<{ entry: HabitEntry; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const existing = await db.entries
+        .where('[trackerId+dateString]')
+        .equals([trackerId, dateString])
+        .first();
+      const parsed = parseMoodFromNotes(existing?.notes);
+      const appendedText = parsed.text
+        ? `${parsed.text}\nFocused ${minutes}m`
+        : `Completed ${minutes}m focus session`;
+      const nextNotes = formatNotesWithMood(parsed.mood ?? '🎯', appendedText);
+      const saved = await upsertEntryInsideTx(
+        trackerId,
+        dateString,
+        (existing?.count ?? 0) + 1,
+        nextNotes,
+        existing
+      );
+      if (!saved) {
+        throw new Error('Failed to persist focus completion entry.');
+      }
+      const entries = await db.entries.toArray();
+      return { entry: saved, entries };
+    })
+  );
+}
+
+export async function deleteHabitEntry(
+  entryId: number
+): Promise<{ deleted: boolean; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.entries, async () => {
+      const existing = await db.entries.get(entryId);
+      if (!existing) {
+        return { deleted: false, entries: await db.entries.toArray() };
+      }
+      await db.entries.delete(entryId);
+      const entries = await db.entries.toArray();
+      return { deleted: true, entries };
+    })
+  );
+}
+
+export async function deleteTrackerAndEntries(
+  trackerId: string
+): Promise<{ deleted: boolean; trackers: Tracker[]; entries: HabitEntry[] }> {
+  return serializeEntryMutation(() =>
+    db.transaction('rw', db.trackers, db.entries, async () => {
+      const existing = await db.trackers.get(trackerId);
+      if (!existing) {
+        return {
+          deleted: false,
+          trackers: await db.trackers.orderBy('sortOrder').toArray(),
+          entries: await db.entries.toArray(),
+        };
+      }
+      await db.entries.where('trackerId').equals(trackerId).delete();
+      await db.trackers.delete(trackerId);
+      const trackers = await db.trackers.orderBy('sortOrder').toArray();
+      const entries = await db.entries.toArray();
+      return { deleted: true, trackers, entries };
+    })
+  );
+}
+
+export interface UndoMutationRecord {
+  token: number;
+  trackerId: string;
+  trackerTitle: string;
+  dateString: string;
+  prevEntry: HabitEntry | null;
+}
+
+export function createCheckInUndoCoordinator() {
+  let currentUndo: UndoMutationRecord | null = null;
+  let inFlightCheckIns = 0;
+  let undoInFlight = false;
+  let nextToken = 0;
+
+  return {
+    getUndo(): UndoMutationRecord | null {
+      return currentUndo;
+    },
+    clearUndo(): void {
+      currentUndo = null;
+    },
+    invalidateForEntry(trackerId: string, dateString?: string): void {
+      if (!currentUndo) return;
+      if (
+        currentUndo.trackerId === trackerId &&
+        (dateString === undefined || currentUndo.dateString === dateString)
+      ) {
+        currentUndo = null;
+      }
+    },
+    async checkIn(
+      tracker: Pick<Tracker, 'id' | 'title'>,
+      dateString: string,
+      moodOverride?: string | null
+    ): Promise<{
+      entry: HabitEntry;
+      prevEntry: HabitEntry | null;
+      entries: HabitEntry[];
+      undoRecord: UndoMutationRecord | null;
+    }> {
+      const token = ++nextToken;
+      inFlightCheckIns++;
+      try {
+        const result = await quickCheckInEntry(tracker.id, dateString, moodOverride);
+        if (token === nextToken) {
+          currentUndo = {
+            token,
+            trackerId: tracker.id,
+            trackerTitle: tracker.title,
+            dateString,
+            prevEntry: result.prevEntry,
+          };
+        }
+        return {
+          ...result,
+          undoRecord: currentUndo,
+        };
+      } finally {
+        inFlightCheckIns--;
+      }
+    },
+    async undo(): Promise<{
+      restoredEntry: HabitEntry | null;
+      entries: HabitEntry[];
+      undoneRecord: UndoMutationRecord;
+    } | null> {
+      if (undoInFlight || inFlightCheckIns > 0 || !currentUndo) {
+        return null;
+      }
+      const record = currentUndo;
+      undoInFlight = true;
+      currentUndo = null;
+      try {
+        const result = await undoEntryMutation(
+          record.trackerId,
+          record.dateString,
+          record.prevEntry
+        );
+        return {
+          ...result,
+          undoneRecord: record,
+        };
+      } catch (err) {
+        if (nextToken === record.token) {
+          currentUndo = record;
+        }
+        throw err;
+      } finally {
+        undoInFlight = false;
+      }
+    },
+  };
 }
 
 export async function clearDemoData(): Promise<void> {

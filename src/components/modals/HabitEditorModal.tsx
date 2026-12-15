@@ -470,13 +470,23 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               )}
 
               {onDelete && confirmDelete && (
-                <button
-                  type="button"
-                  onClick={() => onDelete(tracker)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white"
-                >
-                  Confirm Delete All Logs
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="min-h-[40px] rounded-xl px-3 py-2 text-xs font-semibold glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    Keep Habit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(tracker)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white"
+                  >
+                    Confirm Delete All Logs
+                  </button>
+                </div>
               )}
             </div>
           )}

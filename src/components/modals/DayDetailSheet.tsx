@@ -15,8 +15,8 @@ interface DayDetailSheetProps {
   entry: HabitEntry | null;
   isFrozen: boolean;
   vaultFreezes: number;
-  onSave: (count: number, notes: string | null) => void;
-  onDelete: () => void;
+  onSave: (count: number, notes: string | null) => Promise<void> | void;
+  onDelete: () => Promise<void> | void;
   onFreezeDate: (dateString: string) => void;
   onOpenHabitSettings: () => void;
   onClose: () => void;
@@ -40,6 +40,8 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
   const [count, setCount] = useState(entry?.count ?? 0);
   const [mood, setMood] = useState<string | null>(parsed.mood);
   const [text, setText] = useState(parsed.text);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const tAccent = tracker.accentColor || theme.primary;
 
@@ -197,18 +199,47 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {entry ? (
-            <button
-              onClick={() => {
-                onDelete();
-                onClose();
-              }}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
-            >
-              <Trash2 className="h-4 w-4" />
-              <span>Delete Entry</span>
-            </button>
+            !confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Delete Entry</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setConfirmDelete(false)}
+                  className="min-h-[40px] rounded-2xl px-3 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
+                  style={{ color: theme.textPrimary }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={async () => {
+                    setIsDeleting(true);
+                    try {
+                      await onDelete();
+                      onClose();
+                    } catch {
+                      setIsDeleting(false);
+                      setConfirmDelete(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {isDeleting ? 'Deleting...' : 'Confirm Delete Log'}
+                </button>
+              </div>
+            )
           ) : (
             <div />
           )}

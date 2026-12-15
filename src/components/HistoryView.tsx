@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Edit3, FileText, Plus, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Edit3, FileText, Plus, Search, Trash2 } from 'lucide-react';
 import { HabitEntry, MOOD_OPTIONS, PreferencesMap, Tracker } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { contrastOn, rgba } from '../theme/contrast';
@@ -10,13 +10,21 @@ import {
   getEffectiveTodayDate,
   parseMoodFromNotes,
 } from '../utils/habits';
+import {
+  cancelDeleteTarget,
+  confirmDeleteTarget,
+  failConfirmDelete,
+  initialDeleteState,
+  requestDeleteTarget,
+  startConfirmDelete,
+} from '../utils/deleteConfirmation';
 
 interface HistoryViewProps {
   trackers: Tracker[];
   entries: HabitEntry[];
   prefs: PreferencesMap;
   onEditEntry: (tracker: Tracker, dateString: string) => void;
-  onDeleteEntry: (entry: HabitEntry) => void;
+  onDeleteEntry: (entry: HabitEntry) => Promise<void> | void;
   onOpenAddPastLog: () => void;
 }
 
@@ -36,6 +44,21 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [notesOnly, setNotesOnly] = useState(false);
   const [moodFilter, setMoodFilter] = useState<string | null>(null);
   const [habitFilter, setHabitFilter] = useState<string>('all');
+  const [deleteState, setDeleteState] = useState(() =>
+    initialDeleteState<HabitEntry>()
+  );
+
+  useEffect(() => {
+    if (!deleteState.pendingTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleteState.isDeleting) {
+        e.stopPropagation();
+        setDeleteState((s) => cancelDeleteTarget(s));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [deleteState.isDeleting, deleteState.pendingTarget]);
 
   const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
   const todayStr = getEffectiveTodayDate(rollover);
@@ -345,7 +368,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         <motion.button
                           whileHover={{ scale: 1.08 }}
                           whileTap={{ scale: 0.88 }}
-                          onClick={() => onDeleteEntry(entry)}
+                          onClick={() =>
+                            setDeleteState((s) => requestDeleteTarget(s, entry))
+                          }
                           aria-label="Delete log"
                           className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
                         >
@@ -360,6 +385,102 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Explicit Confirmation Dialog for History Entry Deletion */}
+      {deleteState.pendingTarget && (() => {
+        const target = deleteState.pendingTarget;
+        const targetTracker = trackerMap.get(target.trackerId);
+        const { text: targetText } = parseMoodFromNotes(target.notes);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => {
+              if (!deleteState.isDeleting) {
+                setDeleteState((s) => cancelDeleteTarget(s));
+              }
+            }}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="history-delete-dialog-title"
+              className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-500">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h2
+                    id="history-delete-dialog-title"
+                    className="text-base font-bold"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    Delete Log Entry?
+                  </h2>
+                  <p className="text-xs leading-relaxed" style={{ color: theme.textSecondary }}>
+                    This will permanently delete the logged count and any reflection note for this date. This action cannot be undone.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl p-3.5 glass-subtle space-y-1">
+                <p className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                  {targetTracker?.icon ?? '✨'} {targetTracker?.title ?? target.trackerId}
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  {formatDisplayDate(target.dateString)} · Count: {target.count}
+                </p>
+                {targetText.trim() && (
+                  <p
+                    className="line-clamp-2 text-xs italic"
+                    style={{ color: theme.textSecondary }}
+                  >
+                    “{targetText.trim()}”
+                  </p>
+                )}
+              </div>
+
+              {deleteState.error && (
+                <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500">
+                  {deleteState.error}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deleteState.isDeleting}
+                  onClick={() => setDeleteState((s) => cancelDeleteTarget(s))}
+                  className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
+                  style={{ color: theme.textPrimary }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteState.isDeleting}
+                  onClick={async () => {
+                    setDeleteState((s) => startConfirmDelete(s));
+                    const res = await confirmDeleteTarget(target, async (entryToDelete) => {
+                      await onDeleteEntry(entryToDelete);
+                    });
+                    if (res.deleted) {
+                      setDeleteState(initialDeleteState());
+                    } else if (res.error) {
+                      setDeleteState((s) => failConfirmDelete(s, res.error!));
+                    }
+                  }}
+                  className="min-h-[40px] rounded-2xl bg-red-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {deleteState.isDeleting ? 'Deleting...' : 'Delete Log Permanently'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -14,16 +14,24 @@ import {
 } from './types/etcha';
 import {
   DEFAULT_PREFERENCES,
+  UndoMutationRecord,
   applyBackupImport,
   clearDemoData,
+  createCheckInUndoCoordinator,
   createLocalSnapshot,
   db,
+  deleteHabitEntry,
   deleteLocalSnapshot,
+  deleteTrackerAndEntries,
   initializeDatabase,
   parseBackupJson,
+  recordFocusCompletionEntry,
   reloadDemoHabit,
+  saveJournalEntry,
   setPreference,
   setPreferencesBulk,
+  toggleEntryMood,
+  upsertHabitEntry,
 } from './db/database';
 import { ThemeProvider } from './theme/ThemeProvider';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
@@ -49,10 +57,8 @@ import {
   VacationModeModal,
 } from './components/modals/UtilityModals';
 import {
-  formatNotesWithMood,
   getEffectiveTodayDate,
   pad2,
-  parseMoodFromNotes,
 } from './utils/habits';
 import { playFocusChime, triggerNotification } from './utils/celebrations';
 import { decodeSyncInput, SYNC_HASH_PREFIX } from './utils/syncLink';
@@ -78,15 +84,12 @@ export default function App() {
   const [snapshots, setSnapshots] = useState<LocalSnapshot[]>([]);
   const [activeTab, setActiveTab] = useState<MainTab>('home');
 
-  // Celebrations & Undo
+  // Celebrations, Errors & Undo
   const [burstKey, setBurstKey] = useState(0);
   const [burstAccent, setBurstAccent] = useState<string | null>(null);
-  const [undoState, setUndoState] = useState<{
-    trackerId: string;
-    trackerTitle: string;
-    dateString: string;
-    prevEntry: HabitEntry | null;
-  } | null>(null);
+  const [dbError, setDbError] = useState<string | null>(null);
+  const checkInCoordinatorRef = useRef(createCheckInUndoCoordinator());
+  const [undoState, setUndoState] = useState<UndoMutationRecord | null>(null);
 
   // Modals
   const [showThemeStudio, setShowThemeStudio] = useState(false);
@@ -114,6 +117,11 @@ export default function App() {
     defaultFocusSession('sample_mindful')
   );
 
+  const reportDbError = useCallback((err: unknown, fallback: string) => {
+    const message = err instanceof Error && err.message ? err.message : fallback;
+    setDbError(message);
+  }, []);
+
   const reloadFromDb = useCallback(async () => {
     const data = await initializeDatabase();
     setTrackers(data.trackers);
@@ -124,34 +132,39 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void reloadFromDb().then((data) => {
-      if (data.preferences.active_focus_session_json) {
-        try {
-          const parsed = JSON.parse(
-            data.preferences.active_focus_session_json
-          ) as FocusSessionState;
-          if (parsed && typeof parsed.elapsedSeconds === 'number') {
-            let elapsed = parsed.elapsedSeconds;
-            if (parsed.isRunning && parsed.lastTickAt) {
-              const deltaSec = Math.max(
-                0,
-                Math.floor((Date.now() - parsed.lastTickAt) / 1000)
-              );
-              elapsed += deltaSec;
+    void reloadFromDb()
+      .then((data) => {
+        if (data.preferences.active_focus_session_json) {
+          try {
+            const parsed = JSON.parse(
+              data.preferences.active_focus_session_json
+            ) as FocusSessionState;
+            if (parsed && typeof parsed.elapsedSeconds === 'number') {
+              let elapsed = parsed.elapsedSeconds;
+              if (parsed.isRunning && parsed.lastTickAt) {
+                const deltaSec = Math.max(
+                  0,
+                  Math.floor((Date.now() - parsed.lastTickAt) / 1000)
+                );
+                elapsed += deltaSec;
+              }
+              setFocusSession({
+                ...parsed,
+                elapsedSeconds: elapsed,
+                lastTickAt: Date.now(),
+              });
             }
-            setFocusSession({
-              ...parsed,
-              elapsedSeconds: elapsed,
-              lastTickAt: Date.now(),
-            });
+          } catch {
+            // ignore malformed saved session
           }
-        } catch {
-          // ignore malformed saved session
         }
-      }
-      setReady(true);
-    });
-  }, [reloadFromDb]);
+        setReady(true);
+      })
+      .catch((err) => {
+        reportDbError(err, 'Unable to initialize local database.');
+        setReady(true);
+      });
+  }, [reloadFromDb, reportDbError]);
 
   // Detect incoming #etcha-sync=... URL hash from QR / link transfer
   useEffect(() => {
@@ -178,10 +191,23 @@ export default function App() {
   // Preference helper
   const updatePref = useCallback(
     async <K extends keyof PreferencesMap>(key: K, value: PreferencesMap[K]) => {
-      setPrefs((prev) => ({ ...prev, [key]: value }));
-      await setPreference(key, value);
+      let prevValue: PreferencesMap[K] | undefined;
+      setPrefs((prev) => {
+        prevValue = prev[key];
+        return { ...prev, [key]: value };
+      });
+      try {
+        await setPreference(key, value);
+        setDbError(null);
+      } catch (err) {
+        if (prevValue !== undefined) {
+          const rollback = prevValue;
+          setPrefs((prev) => ({ ...prev, [key]: rollback }));
+        }
+        reportDbError(err, 'Unable to save preference.');
+      }
     },
-    []
+    [reportDbError]
   );
 
   const selectedTracker = useMemo(() => {
@@ -216,124 +242,97 @@ export default function App() {
       count: number,
       notes: string | null
     ) => {
-      const existing = await db.entries
-        .where('[trackerId+dateString]')
-        .equals([trackerId, dateString])
-        .first();
-
-      if (count <= 0 && (!notes || !notes.trim())) {
-        if (existing?.id !== undefined) {
-          await db.entries.delete(existing.id);
-        }
-      } else if (existing?.id !== undefined) {
-        await db.entries.put({
-          ...existing,
-          count: Math.max(0, count),
-          notes,
-          timestamp: Date.now(),
-        });
-      } else {
-        await db.entries.add({
+      try {
+        checkInCoordinatorRef.current.invalidateForEntry(trackerId, dateString);
+        setUndoState(checkInCoordinatorRef.current.getUndo());
+        const { entries: nextEntries } = await upsertHabitEntry(
           trackerId,
           dateString,
-          count: Math.max(0, count),
-          notes,
-          timestamp: Date.now(),
-        });
+          count,
+          notes
+        );
+        setEntries(nextEntries);
+        setDbError(null);
+      } catch (err) {
+        reportDbError(err, 'Unable to save habit entry.');
       }
-      const nextEntries = await db.entries.toArray();
-      setEntries(nextEntries);
     },
-    []
+    [reportDbError]
   );
 
-  // Quick check-in for today
+  // Quick check-in for today (reads persisted DB state atomically inside serialized tx)
   const handleQuickCheckIn = useCallback(
     async (tracker: Tracker, moodOverride?: string | null) => {
       const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
       const todayStr = getEffectiveTodayDate(rollover);
 
-      const existing = entries.find(
-        (e) => e.trackerId === tracker.id && e.dateString === todayStr
-      );
-
-      setUndoState({
-        trackerId: tracker.id,
-        trackerTitle: tracker.title,
-        dateString: todayStr,
-        prevEntry: existing ? { ...existing } : null,
-      });
-
-      const nextCount = (existing?.count ?? 0) + 1;
-      let nextNotes = existing?.notes ?? null;
-      if (moodOverride !== undefined && moodOverride !== null) {
-        const parsed = parseMoodFromNotes(existing?.notes);
-        nextNotes = formatNotesWithMood(moodOverride, parsed.text);
-      }
-
-      await upsertEntry(tracker.id, todayStr, nextCount, nextNotes);
-      if (tracker.type !== 'bad') {
-        triggerCelebration(tracker.accentColor);
+      try {
+        const { entries: nextEntries, undoRecord } =
+          await checkInCoordinatorRef.current.checkIn(
+            tracker,
+            todayStr,
+            moodOverride
+          );
+        setEntries(nextEntries);
+        setUndoState(undoRecord);
+        setDbError(null);
+        if (tracker.type !== 'bad') {
+          triggerCelebration(tracker.accentColor);
+        }
+      } catch (err) {
+        reportDbError(err, 'Unable to record check-in.');
       }
     },
-    [entries, prefs.day_rollover_hour, triggerCelebration, upsertEntry]
+    [prefs.day_rollover_hour, reportDbError, triggerCelebration]
   );
 
   const handleUndoLastCheckIn = useCallback(async () => {
-    if (!undoState) return;
-    const { trackerId, dateString, prevEntry } = undoState;
-    const current = await db.entries
-      .where('[trackerId+dateString]')
-      .equals([trackerId, dateString])
-      .first();
-
-    if (!prevEntry) {
-      if (current?.id !== undefined) await db.entries.delete(current.id);
-    } else {
-      if (current?.id !== undefined) {
-        await db.entries.put({ ...prevEntry, id: current.id });
-      } else {
-        await db.entries.add({
-          trackerId: prevEntry.trackerId,
-          dateString: prevEntry.dateString,
-          count: prevEntry.count,
-          timestamp: prevEntry.timestamp,
-          notes: prevEntry.notes,
-        });
-      }
+    try {
+      const result = await checkInCoordinatorRef.current.undo();
+      if (!result) return;
+      setEntries(result.entries);
+      setUndoState(checkInCoordinatorRef.current.getUndo());
+      setDbError(null);
+    } catch (err) {
+      setUndoState(checkInCoordinatorRef.current.getUndo());
+      reportDbError(err, 'Unable to undo last check-in.');
     }
-    setEntries(await db.entries.toArray());
-    setUndoState(null);
-  }, [undoState]);
+  }, [reportDbError]);
 
   const handleSelectMoodToday = useCallback(
     async (emoji: string) => {
       if (!selectedTracker) return;
       const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
       const todayStr = getEffectiveTodayDate(rollover);
-      const existing = entries.find(
-        (e) => e.trackerId === selectedTracker.id && e.dateString === todayStr
-      );
-      const parsed = parseMoodFromNotes(existing?.notes);
-      const nextMood = parsed.mood === emoji ? null : emoji;
-      const nextNotes = formatNotesWithMood(nextMood, parsed.text);
-      await upsertEntry(
-        selectedTracker.id,
-        todayStr,
-        existing?.count ?? 0,
-        nextNotes
-      );
+      try {
+        checkInCoordinatorRef.current.invalidateForEntry(
+          selectedTracker.id,
+          todayStr
+        );
+        setUndoState(checkInCoordinatorRef.current.getUndo());
+        const { entries: nextEntries } = await toggleEntryMood(
+          selectedTracker.id,
+          todayStr,
+          emoji
+        );
+        setEntries(nextEntries);
+        setDbError(null);
+      } catch (err) {
+        reportDbError(err, 'Unable to save mood tag.');
+      }
     },
-    [entries, prefs.day_rollover_hour, selectedTracker, upsertEntry]
+    [prefs.day_rollover_hour, reportDbError, selectedTracker]
   );
 
   // Focus Timer persistence & background tick
   const updateFocusSession = useCallback(
     (next: FocusSessionState) => {
       setFocusSession(next);
-      void setPreference('active_focus_session_json', JSON.stringify(next));
+      void setPreference('active_focus_session_json', JSON.stringify(next)).catch(
+        (err) => reportDbError(err, 'Unable to persist focus timer state.')
+      );
     },
-    []
+    [reportDbError]
   );
 
   const handleCompleteFocusSession = useCallback(
@@ -342,22 +341,22 @@ export default function App() {
       if (!target) return;
       const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
       const todayStr = getEffectiveTodayDate(rollover);
-      const existing = entries.find(
-        (e) => e.trackerId === target.id && e.dateString === todayStr
-      );
-      const parsed = parseMoodFromNotes(existing?.notes);
-      const appendedText = parsed.text
-        ? `${parsed.text}\nFocused ${minutes}m`
-        : `Completed ${minutes}m focus session`;
-      await upsertEntry(
-        target.id,
-        todayStr,
-        (existing?.count ?? 0) + 1,
-        formatNotesWithMood(parsed.mood ?? '🎯', appendedText)
-      );
-      triggerCelebration(target.accentColor);
+      try {
+        checkInCoordinatorRef.current.invalidateForEntry(target.id, todayStr);
+        setUndoState(checkInCoordinatorRef.current.getUndo());
+        const { entries: nextEntries } = await recordFocusCompletionEntry(
+          target.id,
+          todayStr,
+          minutes
+        );
+        setEntries(nextEntries);
+        setDbError(null);
+        triggerCelebration(target.accentColor);
+      } catch (err) {
+        reportDbError(err, 'Unable to log completed focus session.');
+      }
     },
-    [entries, prefs.day_rollover_hour, trackers, triggerCelebration, upsertEntry]
+    [prefs.day_rollover_hour, reportDbError, trackers, triggerCelebration]
   );
 
   // Keep latest callback ref for interval
@@ -519,60 +518,80 @@ export default function App() {
 
   // Tracker CRUD
   const handleSaveTracker = async (saved: Tracker) => {
-    const exists = trackers.some((t) => t.id === saved.id);
-    const nextOrder = exists
-      ? saved.sortOrder
-      : trackers.reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
-    const toPut: Tracker = { ...saved, sortOrder: nextOrder };
-    await db.trackers.put(toPut);
-    const nextList = await db.trackers.orderBy('sortOrder').toArray();
-    setTrackers(nextList);
-    if (!exists) {
-      await updatePref('selected_tracker_id', toPut.id);
+    try {
+      const exists = trackers.some((t) => t.id === saved.id);
+      const nextOrder = exists
+        ? saved.sortOrder
+        : trackers.reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
+      const toPut: Tracker = { ...saved, sortOrder: nextOrder };
+      await db.trackers.put(toPut);
+      const nextList = await db.trackers.orderBy('sortOrder').toArray();
+      setTrackers(nextList);
+      if (!exists) {
+        await updatePref('selected_tracker_id', toPut.id);
+      }
+      setDbError(null);
+      setHabitEditorTarget(undefined);
+    } catch (err) {
+      reportDbError(err, 'Unable to save habit.');
     }
-    setHabitEditorTarget(undefined);
   };
 
   const handleArchiveToggle = async (tracker: Tracker) => {
-    await db.trackers.put({ ...tracker, isArchived: !tracker.isArchived });
-    const nextList = await db.trackers.orderBy('sortOrder').toArray();
-    setTrackers(nextList);
-    if (!tracker.isArchived && prefs.selected_tracker_id === tracker.id) {
-      const nextActive = nextList.find((t) => !t.isArchived)?.id ?? '';
-      await updatePref('selected_tracker_id', nextActive);
+    try {
+      await db.trackers.put({ ...tracker, isArchived: !tracker.isArchived });
+      const nextList = await db.trackers.orderBy('sortOrder').toArray();
+      setTrackers(nextList);
+      if (!tracker.isArchived && prefs.selected_tracker_id === tracker.id) {
+        const nextActive = nextList.find((t) => !t.isArchived)?.id ?? '';
+        await updatePref('selected_tracker_id', nextActive);
+      }
+      setDbError(null);
+      setHabitEditorTarget(undefined);
+    } catch (err) {
+      reportDbError(err, 'Unable to update archive status.');
     }
-    setHabitEditorTarget(undefined);
   };
 
   const handleDeleteTracker = async (tracker: Tracker) => {
-    await db.transaction('rw', db.trackers, db.entries, async () => {
-      await db.entries.where('trackerId').equals(tracker.id).delete();
-      await db.trackers.delete(tracker.id);
-    });
-    const nextList = await db.trackers.orderBy('sortOrder').toArray();
-    setTrackers(nextList);
-    setEntries(await db.entries.toArray());
-    if (prefs.selected_tracker_id === tracker.id) {
-      const nextActive = nextList.find((t) => !t.isArchived)?.id ?? '';
-      await updatePref('selected_tracker_id', nextActive);
+    try {
+      checkInCoordinatorRef.current.invalidateForEntry(tracker.id);
+      setUndoState(checkInCoordinatorRef.current.getUndo());
+      const { trackers: nextList, entries: nextEntries } =
+        await deleteTrackerAndEntries(tracker.id);
+      setTrackers(nextList);
+      setEntries(nextEntries);
+      if (prefs.selected_tracker_id === tracker.id) {
+        const nextActive = nextList.find((t) => !t.isArchived)?.id ?? '';
+        await updatePref('selected_tracker_id', nextActive);
+      }
+      setDbError(null);
+      setHabitEditorTarget(undefined);
+    } catch (err) {
+      reportDbError(err, 'Unable to delete habit and its history.');
+      throw err;
     }
-    setHabitEditorTarget(undefined);
   };
 
   const handleReorderTracker = async (id: string, dir: -1 | 1) => {
-    const active = trackers
-      .filter((t) => !t.isArchived)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
-    const idx = active.findIndex((t) => t.id === id);
-    const swapIdx = idx + dir;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= active.length) return;
-    const a = active[idx];
-    const b = active[swapIdx];
-    await db.trackers.bulkPut([
-      { ...a, sortOrder: b.sortOrder },
-      { ...b, sortOrder: a.sortOrder },
-    ]);
-    setTrackers(await db.trackers.orderBy('sortOrder').toArray());
+    try {
+      const active = trackers
+        .filter((t) => !t.isArchived)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const idx = active.findIndex((t) => t.id === id);
+      const swapIdx = idx + dir;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= active.length) return;
+      const a = active[idx];
+      const b = active[swapIdx];
+      await db.trackers.bulkPut([
+        { ...a, sortOrder: b.sortOrder },
+        { ...b, sortOrder: a.sortOrder },
+      ]);
+      setTrackers(await db.trackers.orderBy('sortOrder').toArray());
+      setDbError(null);
+    } catch (err) {
+      reportDbError(err, 'Unable to reorder habits.');
+    }
   };
 
   const handleFreezeDate = async (dateString: string) => {
@@ -590,8 +609,19 @@ export default function App() {
       streak_freeze_history: Array.from(historySet).join(','),
       supporter_vault_freezes: String(Math.max(0, currentVault - 1)),
     };
+    const prevSnapshot = {
+      streak_freeze_date: prefs.streak_freeze_date,
+      streak_freeze_history: prefs.streak_freeze_history,
+      supporter_vault_freezes: prefs.supporter_vault_freezes,
+    };
     setPrefs((p) => ({ ...p, ...updates }));
-    await setPreferencesBulk(updates);
+    try {
+      await setPreferencesBulk(updates);
+      setDbError(null);
+    } catch (err) {
+      setPrefs((p) => ({ ...p, ...prevSnapshot }));
+      reportDbError(err, 'Unable to apply streak freeze.');
+    }
   };
 
   if (!ready) {
@@ -640,6 +670,21 @@ export default function App() {
         isSupporter={prefs.is_supporter === 'true'}
         supporterBadgeEnabled={prefs.supporter_badge_enabled !== 'false'}
       >
+        {dbError && (
+          <div
+            role="alert"
+            className="mx-auto mb-4 flex max-w-6xl items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/15 px-4 py-3 text-xs font-semibold text-red-500"
+          >
+            <span>Database error: {dbError}</span>
+            <button
+              type="button"
+              onClick={() => setDbError(null)}
+              className="rounded-lg px-2 py-1 underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {activeTab === 'home' && (
           <HomeView
             trackers={trackers}
@@ -665,7 +710,9 @@ export default function App() {
               )
             }
             onClearDemo={() => {
-              void clearDemoData().then(() => reloadFromDb());
+              void clearDemoData()
+                .then(() => reloadFromDb())
+                .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
             }}
             onDismissDemoBanner={() =>
               void updatePref('demo_banner_dismissed', 'true')
@@ -702,9 +749,19 @@ export default function App() {
               setDayDetailTarget({ tracker: t, dateString: ds })
             }
             onDeleteEntry={async (entry) => {
-              if (entry.id !== undefined) {
-                await db.entries.delete(entry.id);
-                setEntries(await db.entries.toArray());
+              if (entry.id === undefined) return;
+              try {
+                checkInCoordinatorRef.current.invalidateForEntry(
+                  entry.trackerId,
+                  entry.dateString
+                );
+                setUndoState(checkInCoordinatorRef.current.getUndo());
+                const { entries: nextEntries } = await deleteHabitEntry(entry.id);
+                setEntries(nextEntries);
+                setDbError(null);
+              } catch (err) {
+                reportDbError(err, 'Unable to delete log entry.');
+                throw err;
               }
             }}
             onOpenAddPastLog={() => setShowPastLogModal(true)}
@@ -725,10 +782,14 @@ export default function App() {
             onOpenSyncModal={() => setShowSyncModal(true)}
             onOpenSupporterModal={() => setShowSupporterVault(true)}
             onReloadDemo={() => {
-              void reloadDemoHabit().then(() => reloadFromDb());
+              void reloadDemoHabit()
+                .then(() => reloadFromDb())
+                .catch((err) => reportDbError(err, 'Unable to reload demo habit.'));
             }}
             onClearDemo={() => {
-              void clearDemoData().then(() => reloadFromDb());
+              void clearDemoData()
+                .then(() => reloadFromDb())
+                .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
             }}
             onRequestNotificationPermission={async () => {
               if ('Notification' in window && Notification.permission === 'default') {
@@ -831,9 +892,19 @@ export default function App() {
                 e.trackerId === dayDetailTarget.tracker.id &&
                 e.dateString === dayDetailTarget.dateString
             );
-            if (existing?.id !== undefined) {
-              await db.entries.delete(existing.id);
-              setEntries(await db.entries.toArray());
+            if (existing?.id === undefined) return;
+            try {
+              checkInCoordinatorRef.current.invalidateForEntry(
+                dayDetailTarget.tracker.id,
+                dayDetailTarget.dateString
+              );
+              setUndoState(checkInCoordinatorRef.current.getUndo());
+              const { entries: nextEntries } = await deleteHabitEntry(existing.id);
+              setEntries(nextEntries);
+              setDbError(null);
+            } catch (err) {
+              reportDbError(err, 'Unable to delete log entry.');
+              throw err;
             }
           }}
           onFreezeDate={(ds) => void handleFreezeDate(ds)}
@@ -851,16 +922,23 @@ export default function App() {
           tracker={selectedTracker}
           dateString={journalDateTarget}
           entries={entries}
-          onSaveJournal={(ds, notes) => {
-            const existing = entries.find(
-              (e) => e.trackerId === selectedTracker.id && e.dateString === ds
-            );
-            void upsertEntry(
-              selectedTracker.id,
-              ds,
-              existing?.count ?? 1,
-              notes
-            );
+          onSaveJournal={async (ds, notes) => {
+            try {
+              checkInCoordinatorRef.current.invalidateForEntry(
+                selectedTracker.id,
+                ds
+              );
+              setUndoState(checkInCoordinatorRef.current.getUndo());
+              const { entries: nextEntries } = await saveJournalEntry(
+                selectedTracker.id,
+                ds,
+                notes
+              );
+              setEntries(nextEntries);
+              setDbError(null);
+            } catch (err) {
+              reportDbError(err, 'Unable to save journal reflection.');
+            }
           }}
           onClose={() => setJournalDateTarget(null)}
         />
@@ -966,7 +1044,7 @@ export default function App() {
         <ArchivedHabitsModal
           archivedTrackers={archivedTrackers}
           onRestore={(t) => void handleArchiveToggle(t)}
-          onDelete={(t) => void handleDeleteTracker(t)}
+          onDelete={(t) => handleDeleteTracker(t)}
           onClose={() => setShowArchivedModal(false)}
         />
       )}

@@ -1,18 +1,41 @@
-import React, { useState } from 'react';
-import { ArchiveRestore, Plane, Plus, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, ArchiveRestore, Plane, Plus, Trash2, X } from 'lucide-react';
 import { MOOD_OPTIONS, PreferencesMap, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { formatNotesWithMood, getEffectiveTodayDate } from '../../utils/habits';
+import {
+  cancelDeleteTarget,
+  confirmDeleteTarget,
+  failConfirmDelete,
+  initialDeleteState,
+  requestDeleteTarget,
+  startConfirmDelete,
+} from '../../utils/deleteConfirmation';
 
 /* 1. Archived Habits Modal */
 export const ArchivedHabitsModal: React.FC<{
   archivedTrackers: Tracker[];
   onRestore: (tracker: Tracker) => void;
-  onDelete: (tracker: Tracker) => void;
+  onDelete: (tracker: Tracker) => Promise<void> | void;
   onClose: () => void;
 }> = ({ archivedTrackers, onRestore, onDelete, onClose }) => {
   const { theme, accentSafe } = useTheme();
+  const [deleteState, setDeleteState] = useState(() =>
+    initialDeleteState<Tracker>()
+  );
+
+  useEffect(() => {
+    if (!deleteState.pendingTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleteState.isDeleting) {
+        e.stopPropagation();
+        setDeleteState((s) => cancelDeleteTarget(s));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [deleteState.isDeleting, deleteState.pendingTarget]);
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
@@ -71,7 +94,8 @@ export const ArchivedHabitsModal: React.FC<{
                     <span>Restore</span>
                   </button>
                   <button
-                    onClick={() => onDelete(t)}
+                    onClick={() => setDeleteState((s) => requestDeleteTarget(s, t))}
+                    aria-label={`Delete ${t.title} permanently`}
                     title="Delete permanently"
                     className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated text-red-500"
                   >
@@ -82,6 +106,94 @@ export const ArchivedHabitsModal: React.FC<{
             ))
           )}
         </div>
+
+        {deleteState.pendingTarget && (() => {
+          const target = deleteState.pendingTarget;
+          return (
+            <div
+              className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+              onClick={() => {
+                if (!deleteState.isDeleting) {
+                  setDeleteState((s) => cancelDeleteTarget(s));
+                }
+              }}
+            >
+              <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="archived-delete-dialog-title"
+                className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-500">
+                    <AlertTriangle className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <h3
+                      id="archived-delete-dialog-title"
+                      className="text-base font-bold"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      Permanently Delete Habit?
+                    </h3>
+                    <p className="text-xs leading-relaxed" style={{ color: theme.textSecondary }}>
+                      Deleting this archived habit will permanently erase the habit and all of its historical check-ins, streak records, mood tags, and journal notes. This action cannot be undone.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 rounded-2xl p-3.5 glass-subtle">
+                  <span className="text-xl">{target.icon}</span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold" style={{ color: theme.textPrimary }}>
+                      {target.title}
+                    </p>
+                    <p className="text-xs capitalize" style={{ color: theme.textSecondary }}>
+                      {target.frequencyType.replace('_', ' ')}
+                    </p>
+                  </div>
+                </div>
+
+                {deleteState.error && (
+                  <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500">
+                    {deleteState.error}
+                  </p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={deleteState.isDeleting}
+                    onClick={() => setDeleteState((s) => cancelDeleteTarget(s))}
+                    className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleteState.isDeleting}
+                    onClick={async () => {
+                      setDeleteState((s) => startConfirmDelete(s));
+                      const res = await confirmDeleteTarget(target, async (trackerToDelete) => {
+                        await onDelete(trackerToDelete);
+                      });
+                      if (res.deleted) {
+                        setDeleteState(initialDeleteState());
+                      } else if (res.error) {
+                        setDeleteState((s) => failConfirmDelete(s, res.error!));
+                      }
+                    }}
+                    className="min-h-[40px] rounded-2xl bg-red-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {deleteState.isDeleting ? 'Deleting...' : 'Delete Habit & History'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
