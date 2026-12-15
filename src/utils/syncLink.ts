@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { BackupPayload } from '../types/etcha';
 
 export const SYNC_HASH_PREFIX = 'etcha-sync=';
@@ -23,40 +24,92 @@ function base64UrlToBytes(b64url: string): Uint8Array {
   return bytes;
 }
 
+async function runTransformStreamWithBackpressure(
+  stream: TransformStream<Uint8Array, Uint8Array>,
+  inputBytes: Uint8Array
+): Promise<Uint8Array> {
+  // Read side MUST be attached concurrently with write/close to avoid
+  // Web Streams backpressure deadlocks on payloads larger than the buffer highWaterMark.
+  const readPromise = new Response(stream.readable).arrayBuffer();
+  const writer = stream.writable.getWriter();
+  const writePromise = (async () => {
+    try {
+      await writer.write(new Uint8Array(inputBytes));
+      await writer.close();
+    } catch (err) {
+      await writer.abort(err).catch(() => {});
+      throw err;
+    }
+  })();
+  const [buf] = await Promise.all([readPromise, writePromise]);
+  return new Uint8Array(buf);
+}
+
 async function compressGzip(inputBytes: Uint8Array): Promise<Uint8Array | null> {
-  if (typeof CompressionStream === 'undefined') return null;
+  if (typeof CompressionStream === 'undefined' || typeof Response === 'undefined') {
+    return null;
+  }
   try {
-    const cs = new CompressionStream('gzip');
-    const writer = cs.writable.getWriter();
-    await writer.write(new Uint8Array(inputBytes));
-    await writer.close();
-    const buf = await new Response(cs.readable).arrayBuffer();
-    return new Uint8Array(buf);
+    return await runTransformStreamWithBackpressure(
+      new CompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>,
+      inputBytes
+    );
   } catch {
     return null;
   }
 }
 
 async function decompressGzip(bytes: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === 'undefined') {
+  if (typeof DecompressionStream === 'undefined' || typeof Response === 'undefined') {
     throw new Error('This browser cannot decompress gzip sync links.');
   }
-  const ds = new DecompressionStream('gzip');
-  const writer = ds.writable.getWriter();
-  await writer.write(new Uint8Array(bytes));
-  await writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  return runTransformStreamWithBackpressure(
+    new DecompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>,
+    bytes
+  );
 }
 
-export async function encodeSyncPayload(payload: BackupPayload): Promise<{
+export interface EncodedSyncPayload {
   url: string;
   code: string;
   compressed: boolean;
   qrSupported: boolean;
-}> {
+  urlByteLength: number;
+}
+
+export interface GeneratedSyncQrData extends EncodedSyncPayload {
+  qrDataUrl: string | null;
+  qrStatus: 'ready' | 'oversized';
+  qrMessage: string | null;
+  summary: string;
+}
+
+export interface GenerateSyncQrOptions {
+  maxQrBytes?: number;
+  toDataUrl?: (text: string) => Promise<string>;
+  toSvgString?: (text: string) => Promise<string>;
+}
+
+export async function encodeSyncPayload(
+  payload: BackupPayload,
+  maxQrBytes = MAX_QR_CHARS
+): Promise<EncodedSyncPayload> {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    !Array.isArray(payload.trackers) ||
+    !Array.isArray(payload.entries)
+  ) {
+    throw new Error('Invalid sync payload: habits and log entries lists are required.');
+  }
+
   const jsonText = JSON.stringify(payload);
-  const utf8 = new TextEncoder().encode(jsonText);
+  if (!jsonText) {
+    throw new Error('Unable to serialize sync payload.');
+  }
+
+  const encoder = new TextEncoder();
+  const utf8 = encoder.encode(jsonText);
   const gzipped = await compressGzip(utf8);
   const code = gzipped
     ? `gz.${bytesToBase64Url(gzipped)}`
@@ -67,13 +120,117 @@ export async function encodeSyncPayload(payload: BackupPayload): Promise<{
       ? `${window.location.origin}${window.location.pathname}`
       : '';
   const url = `${baseUrl}#${SYNC_HASH_PREFIX}${code}`;
+  const urlByteLength = encoder.encode(url).length;
 
   return {
     url,
     code,
     compressed: Boolean(gzipped),
-    qrSupported: url.length <= MAX_QR_CHARS,
+    qrSupported: urlByteLength > 0 && urlByteLength <= maxQrBytes,
+    urlByteLength,
   };
+}
+
+function isQrCapacityError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return msg.includes('too big') || msg.includes('capacity') || msg.includes('overflow');
+}
+
+export async function generateSyncQrCode(
+  payload: BackupPayload,
+  options?: GenerateSyncQrOptions
+): Promise<GeneratedSyncQrData> {
+  const maxBytes = options?.maxQrBytes ?? MAX_QR_CHARS;
+  const encoded = await encodeSyncPayload(payload, maxBytes);
+  const summary = `${payload.trackers.length} habits · ${payload.entries.length} logs`;
+
+  if (!encoded.qrSupported) {
+    return {
+      ...encoded,
+      qrDataUrl: null,
+      qrStatus: 'oversized',
+      qrMessage: `Sync payload (${encoded.urlByteLength.toLocaleString()} bytes) exceeds single-QR limit (${maxBytes.toLocaleString()} bytes). Use Copy Sync Link, Copy Sync Code, Cloud Sync, or Backup JSON instead.`,
+      summary,
+    };
+  }
+
+  const renderPng =
+    options?.toDataUrl ??
+    ((text: string) =>
+      QRCode.toDataURL(text, {
+        width: 220,
+        margin: 2,
+        color: { dark: '#131311', light: '#FFFFFF' },
+        errorCorrectionLevel: 'L',
+      }));
+
+  const renderSvg =
+    options?.toSvgString ??
+    ((text: string) =>
+      QRCode.toString(text, {
+        type: 'svg',
+        width: 220,
+        margin: 2,
+        color: { dark: '#131311', light: '#FFFFFF' },
+        errorCorrectionLevel: 'L',
+      }));
+
+  try {
+    const qrDataUrl = await renderPng(encoded.url);
+    return {
+      ...encoded,
+      qrDataUrl,
+      qrStatus: 'ready',
+      qrMessage: null,
+      summary,
+    };
+  } catch (pngErr) {
+    if (isQrCapacityError(pngErr)) {
+      return {
+        ...encoded,
+        qrSupported: false,
+        qrDataUrl: null,
+        qrStatus: 'oversized',
+        qrMessage:
+          'Sync payload is too dense for a scannable QR code. Use Copy Sync Link, Copy Sync Code, or Cloud Sync instead.',
+        summary,
+      };
+    }
+
+    // Fallback to client-side SVG QR if canvas PNG generation fails in a restricted WebView
+    try {
+      const svgText = await renderSvg(encoded.url);
+      if (!svgText || !svgText.includes('<svg')) {
+        throw new Error('Empty SVG output');
+      }
+      return {
+        ...encoded,
+        qrDataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`,
+        qrStatus: 'ready',
+        qrMessage: null,
+        summary,
+      };
+    } catch (svgErr) {
+      if (isQrCapacityError(svgErr)) {
+        return {
+          ...encoded,
+          qrSupported: false,
+          qrDataUrl: null,
+          qrStatus: 'oversized',
+          qrMessage:
+            'Sync payload is too dense for a scannable QR code. Use Copy Sync Link, Copy Sync Code, or Cloud Sync instead.',
+          summary,
+        };
+      }
+      const reason =
+        svgErr instanceof Error
+          ? svgErr.message
+          : pngErr instanceof Error
+          ? pngErr.message
+          : 'Unknown QR rendering error';
+      throw new Error(`Could not render QR code (${reason}).`);
+    }
+  }
 }
 
 export async function decodeSyncInput(rawInput: string): Promise<string> {

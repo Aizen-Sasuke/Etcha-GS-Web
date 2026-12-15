@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -16,7 +16,6 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import { User } from 'firebase/auth';
 import {
   HabitEntry,
@@ -41,7 +40,11 @@ import {
   logoutGoogle,
   uploadDriveBackup,
 } from '../../services/googleDriveSync';
-import { decodeSyncInput, encodeSyncPayload } from '../../utils/syncLink';
+import {
+  decodeSyncInput,
+  GeneratedSyncQrData,
+  generateSyncQrCode,
+} from '../../utils/syncLink';
 
 interface CrossDeviceSyncModalProps {
   initialPreview?: ParsedBackupPreview | null;
@@ -106,16 +109,22 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   const [pendingConfirm, setPendingConfirm] = useState<PendingDriveConfirm>(null);
 
   // QR & Sync Link state
-  const [syncData, setSyncData] = useState<{
-    url: string;
-    code: string;
-    compressed: boolean;
-    qrSupported: boolean;
-    qrDataUrl: string | null;
-    summary: string;
-  } | null>(null);
+  const [syncData, setSyncData] = useState<GeneratedSyncQrData | null>(null);
+  const [isGeneratingQr, setIsGeneratingQr] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
   const [copiedWhich, setCopiedWhich] = useState<'url' | 'code' | null>(null);
   const [pasteInput, setPasteInput] = useState('');
+  const isMountedRef = useRef(true);
+  const inFlightQrRef = useRef(false);
+  const qrGenIdRef = useRef(0);
+  const hasAttemptedQrRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadConflicts = useCallback(async () => {
     try {
@@ -169,33 +178,37 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   }, [refreshDriveFiles]);
 
   // Generate QR & compressed sync link when switching to QR tab
-  const generateSyncCode = useCallback(async () => {
+  const generateSyncCode = useCallback(async (force = false) => {
+    if (inFlightQrRef.current && !force) return;
+    inFlightQrRef.current = true;
+    hasAttemptedQrRef.current = true;
+    const reqId = ++qrGenIdRef.current;
+
+    setIsGeneratingQr(true);
+    setQrError(null);
+
     try {
       const payload = await buildBackupPayload();
-      const encoded = await encodeSyncPayload(payload);
-      let qrDataUrl: string | null = null;
-      if (encoded.qrSupported) {
-        qrDataUrl = await QRCode.toDataURL(encoded.url, {
-          width: 220,
-          margin: 2,
-          color: { dark: '#131311', light: '#FFFFFF' },
-          errorCorrectionLevel: 'L',
-        });
-      }
-      setSyncData({
-        ...encoded,
-        qrDataUrl,
-        summary: `${payload.trackers.length} habits · ${payload.entries.length} logs`,
-      });
+      const result = await generateSyncQrCode(payload);
+      if (!isMountedRef.current || reqId !== qrGenIdRef.current) return;
+      setSyncData(result);
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Could not generate sync link.'
+      if (!isMountedRef.current || reqId !== qrGenIdRef.current) return;
+      setQrError(
+        err instanceof Error ? err.message : 'Could not generate QR code or sync link.'
       );
+    } finally {
+      if (reqId === qrGenIdRef.current) {
+        inFlightQrRef.current = false;
+        if (isMountedRef.current) {
+          setIsGeneratingQr(false);
+        }
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (tab === 'qr' && !syncData) {
+    if (tab === 'qr' && !syncData && !hasAttemptedQrRef.current) {
       void generateSyncCode();
     }
   }, [tab, syncData, generateSyncCode]);
@@ -357,6 +370,8 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
       setImportPreview(null);
       setConfirmReplaceImport(false);
       setSyncData(null);
+      setQrError(null);
+      hasAttemptedQrRef.current = false;
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Failed to apply backup restore.'
@@ -1134,24 +1149,81 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                       Send From This Device
                     </h3>
                     <p className="text-xs" style={{ color: theme.textSecondary }}>
-                      Works everywhere with no account needed ({syncData?.summary || 'preparing...'})
+                      Works everywhere with no account needed (
+                      {isGeneratingQr && !syncData
+                        ? 'generating...'
+                        : syncData?.summary || 'ready'}
+                      )
                     </p>
                   </div>
                   <button
-                    onClick={() => void generateSyncCode()}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold glass-subtle"
+                    onClick={() => void generateSyncCode(true)}
+                    disabled={isGeneratingQr}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold glass-subtle disabled:opacity-60"
                     style={{ color: theme.textPrimary }}
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>Refresh</span>
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isGeneratingQr ? 'animate-spin' : ''}`}
+                    />
+                    <span>{isGeneratingQr ? 'Generating...' : 'Refresh'}</span>
                   </button>
                 </div>
+
+                {isGeneratingQr && !syncData && (
+                  <div
+                    role="status"
+                    className="flex flex-col items-center justify-center gap-2 rounded-2xl p-6 text-center glass-subtle"
+                  >
+                    <RefreshCw
+                      className="h-6 w-6 animate-spin"
+                      style={{ color: theme.primary }}
+                    />
+                    <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
+                      Preparing compressed sync link and QR code...
+                    </p>
+                  </div>
+                )}
+
+                {qrError && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-500"
+                  >
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">QR &amp; sync link generation failed</p>
+                        <p className="opacity-90 mt-0.5">{qrError}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => void generateSyncCode(true)}
+                        disabled={isGeneratingQr}
+                        className="rounded-xl px-3 py-1.5 font-semibold glass-subtle text-red-500 disabled:opacity-60"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        onClick={() => setTab('drive')}
+                        className="rounded-xl px-3 py-1.5 font-semibold glass-subtle"
+                        style={{ color: theme.textPrimary }}
+                      >
+                        Use Cloud / Drive
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {syncData && (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 sm:items-center">
                     <div className="sm:col-span-5 flex flex-col items-center justify-center">
                       {syncData.qrDataUrl ? (
-                        <div className="rounded-2xl bg-white p-3 shadow-sm">
+                        <div
+                          className={`rounded-2xl bg-white p-3 shadow-sm transition-opacity ${
+                            isGeneratingQr ? 'opacity-60' : 'opacity-100'
+                          }`}
+                        >
                           <img
                             src={syncData.qrDataUrl}
                             alt="Etcha cross-device sync QR code"
@@ -1159,23 +1231,31 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                           />
                         </div>
                       ) : (
-                        <div className="rounded-2xl p-4 text-center glass-subtle">
+                        <div className="w-full rounded-2xl p-4 text-center glass-subtle space-y-2">
                           <QrCode
-                            className="mx-auto h-8 w-8 mb-2"
+                            className="mx-auto h-8 w-8"
                             style={{ color: theme.textSecondary }}
                           />
-                          <p className="text-xs" style={{ color: theme.textSecondary }}>
-                            History is too large for a single QR code—use Copy Sync Link or
-                            Google Drive instead.
+                          <p className="text-xs leading-relaxed" style={{ color: theme.textSecondary }}>
+                            {syncData.qrMessage ||
+                              'History is too large for a single QR code—use Copy Sync Link, Copy Sync Code, or Google Drive instead.'}
                           </p>
+                          <button
+                            onClick={() => setTab('drive')}
+                            className="inline-flex items-center justify-center rounded-xl px-3 py-1.5 text-xs font-semibold glass-card"
+                            style={{ color: accentSafe }}
+                          >
+                            Switch to Cloud / Google Drive
+                          </button>
                         </div>
                       )}
                     </div>
 
                     <div className="sm:col-span-7 space-y-2.5">
                       <p className="text-xs leading-relaxed" style={{ color: theme.textSecondary }}>
-                        Scan this QR code with your phone camera, or copy the link/code and
-                        open it on your other device to merge or replace habits in one tap.
+                        {syncData.qrDataUrl
+                          ? 'Scan this QR code with your phone camera, or copy the link/code and open it on your other device to merge or replace habits in one tap.'
+                          : 'Your compressed sync link and code are ready below—copy and open the link on your other device, or use Cloud Sync / Google Drive.'}
                       </p>
 
                       <div className="flex flex-wrap gap-2">
