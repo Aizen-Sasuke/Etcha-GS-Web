@@ -8,6 +8,7 @@ import {
 
 export const DAY_CODES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
 export const WEEKDAY_ORDER = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
+const MS_PER_DAY = 86400000;
 
 export function normalizeFrequencyType(raw?: string): FrequencyType {
   if (raw === 'weekly') return 'custom_days';
@@ -27,6 +28,40 @@ export function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+export function isValidDateKey(dateString: string | null | undefined): dateString is string {
+  if (!dateString || !/^\d{4}-\d{2}-\d{2}$/.test(dateString)) return false;
+  const [y, m, d] = dateString.split('-').map(Number);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return (
+    check.getUTCFullYear() === y &&
+    check.getUTCMonth() === m - 1 &&
+    check.getUTCDate() === d
+  );
+}
+
+export function dateKeyToEpochDay(dateString: string): number {
+  const [y, m, d] = dateString.split('-').map(Number);
+  return Math.floor(Date.UTC(y, (m || 1) - 1, d || 1) / MS_PER_DAY);
+}
+
+export function epochDayToDateKey(epochDay: number): string {
+  const d = new Date(epochDay * MS_PER_DAY);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+export function getWeekdayFromEpochDay(epochDay: number): number {
+  // 1970-01-01 (epochDay 0) was Thursday (4); returns 0=Sun..6=Sat
+  return (((epochDay + 4) % 7) + 7) % 7;
+}
+
+export function getWeekStartEpochDay(epochDay: number): number {
+  // Monday as start of week
+  const dow = getWeekdayFromEpochDay(epochDay);
+  const diffToMon = dow === 0 ? -6 : 1 - dow;
+  return epochDay + diffToMon;
+}
+
 export function formatDateKey(d: Date): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
@@ -37,14 +72,14 @@ export function parseDateKey(dateString: string): Date {
 }
 
 export function addDays(dateString: string, delta: number): string {
-  const d = parseDateKey(dateString);
-  d.setDate(d.getDate() + delta);
-  return formatDateKey(d);
+  return epochDayToDateKey(dateKeyToEpochDay(dateString) + delta);
 }
 
 export function getEffectiveTodayDate(rolloverHour = 0): string {
   const now = new Date();
-  const adjusted = new Date(now.getTime() - Math.max(0, Math.min(4, rolloverHour)) * 3600 * 1000);
+  const adjusted = new Date(
+    now.getTime() - Math.max(0, Math.min(4, rolloverHour)) * 3600 * 1000
+  );
   return formatDateKey(adjusted);
 }
 
@@ -59,55 +94,222 @@ export function formatDisplayDate(dateString: string): string {
 }
 
 export function getDayCode(dateString: string): string {
-  const d = parseDateKey(dateString);
-  return DAY_CODES[d.getDay()];
+  return DAY_CODES[getWeekdayFromEpochDay(dateKeyToEpochDay(dateString))];
 }
 
 export function getStartOfWeek(dateString: string): string {
-  const d = parseDateKey(dateString);
-  // Monday as start of week
-  const day = d.getDay();
-  const diffToMon = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diffToMon);
-  return formatDateKey(d);
+  return epochDayToDateKey(getWeekStartEpochDay(dateKeyToEpochDay(dateString)));
+}
+
+function getVacationEpochBounds(
+  prefs: PreferencesMap
+): { start: number; end: number } | null {
+  if (prefs.vacation_enabled !== 'true') return null;
+  const start = prefs.vacation_start_date;
+  const end = prefs.vacation_end_date;
+  if (!isValidDateKey(start) || !isValidDateKey(end)) return null;
+  const startDay = dateKeyToEpochDay(start);
+  const endDay = dateKeyToEpochDay(end);
+  if (endDay < startDay) return null;
+  return { start: startDay, end: endDay };
 }
 
 export function isDateInVacation(dateString: string, prefs: PreferencesMap): boolean {
-  if (prefs.vacation_enabled !== 'true') return false;
-  const start = prefs.vacation_start_date;
-  const end = prefs.vacation_end_date;
-  if (!start || !end) return false;
-  return dateString >= start && dateString <= end;
+  if (!isValidDateKey(dateString)) return false;
+  const bounds = getVacationEpochBounds(prefs);
+  if (!bounds) return false;
+  const day = dateKeyToEpochDay(dateString);
+  return day >= bounds.start && day <= bounds.end;
+}
+
+export function mergePauseRanges(
+  ranges: { start: string; end: string }[]
+): { start: string; end: string }[] {
+  const valid = ranges
+    .filter((r) => isValidDateKey(r.start) && isValidDateKey(r.end) && r.start <= r.end)
+    .map((r) => ({ start: r.start, end: r.end }))
+    .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+
+  const merged: { start: string; end: string }[] = [];
+  for (const r of valid) {
+    const last = merged[merged.length - 1];
+    if (!last) {
+      merged.push(r);
+      continue;
+    }
+    const nextAfterLast = addDays(last.end, 1);
+    if (r.start <= nextAfterLast) {
+      if (r.end > last.end) last.end = r.end;
+    } else {
+      merged.push(r);
+    }
+  }
+  return merged;
+}
+
+export function applyPauseUpdate(
+  prevTracker: Pick<Tracker, 'pausedFromDate' | 'pausedUntilDate' | 'pausedRanges'> | null | undefined,
+  nextPausedUntil: string | null,
+  today: string,
+  explicitPausedFrom?: string | null
+): {
+  pausedFromDate: string | null;
+  pausedUntilDate: string | null;
+  pausedRanges: { start: string; end: string }[];
+} {
+  const existingRanges = [...(prevTracker?.pausedRanges ?? [])];
+  const prevUntil = isValidDateKey(prevTracker?.pausedUntilDate)
+    ? prevTracker!.pausedUntilDate
+    : null;
+  const prevFrom = isValidDateKey(prevTracker?.pausedFromDate)
+    ? prevTracker!.pausedFromDate
+    : null;
+
+  const cleanedNextUntil = isValidDateKey(nextPausedUntil) ? nextPausedUntil : null;
+  const cleanedNextFrom = isValidDateKey(explicitPausedFrom) ? explicitPausedFrom : null;
+
+  // Clearing pause / resuming
+  if (!cleanedNextUntil) {
+    if (prevUntil) {
+      const effectiveStart = prevFrom ?? prevUntil;
+      if (prevUntil < today) {
+        existingRanges.push({ start: effectiveStart, end: prevUntil });
+      } else if (effectiveStart < today) {
+        // Resumed early today: preserve past paused days up through yesterday
+        existingRanges.push({ start: effectiveStart, end: addDays(today, -1) });
+      }
+    }
+    return {
+      pausedFromDate: null,
+      pausedUntilDate: null,
+      pausedRanges: mergePauseRanges(existingRanges),
+    };
+  }
+
+  // Replacing an already-expired previous pause with a new pause window
+  let activeFrom = cleanedNextFrom;
+  if (prevUntil && prevUntil < today && prevUntil !== cleanedNextUntil) {
+    existingRanges.push({ start: prevFrom ?? prevUntil, end: prevUntil });
+    if (!activeFrom) activeFrom = today;
+  } else if (!activeFrom) {
+    if (prevFrom && (!prevUntil || prevUntil >= today)) {
+      activeFrom = prevFrom;
+    } else {
+      activeFrom = today <= cleanedNextUntil ? today : cleanedNextUntil;
+    }
+  }
+
+  if (activeFrom > cleanedNextUntil) {
+    activeFrom = cleanedNextUntil;
+  }
+
+  return {
+    pausedFromDate: activeFrom,
+    pausedUntilDate: cleanedNextUntil,
+    pausedRanges: mergePauseRanges(existingRanges),
+  };
+}
+
+function buildPauseChecker(tracker: Tracker): (epochDay: number) => boolean {
+  const intervals: Array<[number, number]> = [];
+  const exactDays = new Set<number>();
+
+  if (tracker.pausedDates) {
+    for (const d of tracker.pausedDates) {
+      if (isValidDateKey(d)) {
+        exactDays.add(dateKeyToEpochDay(d));
+      }
+    }
+  }
+
+  if (tracker.pausedRanges) {
+    for (const r of tracker.pausedRanges) {
+      if (isValidDateKey(r.start) && isValidDateKey(r.end) && r.start <= r.end) {
+        intervals.push([dateKeyToEpochDay(r.start), dateKeyToEpochDay(r.end)]);
+      }
+    }
+  }
+
+  if (isValidDateKey(tracker.pausedUntilDate)) {
+    const untilDay = dateKeyToEpochDay(tracker.pausedUntilDate);
+    if (isValidDateKey(tracker.pausedFromDate)) {
+      const fromDay = dateKeyToEpochDay(tracker.pausedFromDate);
+      if (fromDay <= untilDay) {
+        intervals.push([fromDay, untilDay]);
+      }
+    } else {
+      // Legacy records without pausedFromDate: never retroactively pause entire history
+      exactDays.add(untilDay);
+    }
+  }
+
+  if (intervals.length === 0 && exactDays.size === 0) {
+    return () => false;
+  }
+
+  return (epochDay: number) => {
+    if (exactDays.has(epochDay)) return true;
+    for (let i = 0; i < intervals.length; i++) {
+      const [start, end] = intervals[i];
+      if (epochDay >= start && epochDay <= end) return true;
+    }
+    return false;
+  };
 }
 
 export function isTrackerPausedOnDate(tracker: Tracker, dateString: string): boolean {
-  if (!tracker.pausedUntilDate) return false;
-  return dateString <= tracker.pausedUntilDate;
+  if (!isValidDateKey(dateString)) return false;
+  return buildPauseChecker(tracker)(dateKeyToEpochDay(dateString));
 }
 
-export function isScheduledOnDate(tracker: Tracker, dateString: string): boolean {
-  const code = getDayCode(dateString);
-  if (tracker.frequencyType === 'daily' || tracker.frequencyType === 'weekly_quota') {
-    return true;
+function buildScheduleChecker(tracker: Tracker): (epochDay: number) => boolean {
+  const freq = normalizeFrequencyType(tracker.frequencyType);
+  if (freq === 'daily' || freq === 'weekly_quota') {
+    return () => true;
   }
-  if (tracker.frequencyType === 'weekdays') {
-    return ['MON', 'TUE', 'WED', 'THU', 'FRI'].includes(code);
+  if (freq === 'weekdays') {
+    return (epochDay: number) => {
+      const dow = getWeekdayFromEpochDay(epochDay);
+      return dow >= 1 && dow <= 5;
+    };
   }
-  const allowed = (tracker.targetDays || '')
+  const allowed = new Set<number>();
+  const tokens = (tracker.targetDays || '')
     .split(',')
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean);
-  if (allowed.length === 0) return true;
-  return allowed.includes(code);
+  for (const tok of tokens) {
+    const idx = DAY_CODES.indexOf(tok as (typeof DAY_CODES)[number]);
+    if (idx >= 0) allowed.add(idx);
+  }
+  if (allowed.size === 0) return () => true;
+  return (epochDay: number) => allowed.has(getWeekdayFromEpochDay(epochDay));
+}
+
+export function isScheduledOnDate(tracker: Tracker, dateString: string): boolean {
+  if (!isValidDateKey(dateString)) return false;
+  return buildScheduleChecker(tracker)(dateKeyToEpochDay(dateString));
+}
+
+function buildFrozenEpochSet(prefs: PreferencesMap): Set<number> {
+  const set = new Set<number>();
+  if (isValidDateKey(prefs.streak_freeze_date)) {
+    set.add(dateKeyToEpochDay(prefs.streak_freeze_date));
+  }
+  if (prefs.streak_freeze_history) {
+    for (const raw of prefs.streak_freeze_history.split(',')) {
+      const trimmed = raw.trim();
+      if (isValidDateKey(trimmed)) {
+        set.add(dateKeyToEpochDay(trimmed));
+      }
+    }
+  }
+  return set;
 }
 
 export function isFrozenOnDate(dateString: string, prefs: PreferencesMap): boolean {
-  if (prefs.streak_freeze_date === dateString) return true;
-  if (!prefs.streak_freeze_history) return false;
-  return prefs.streak_freeze_history
-    .split(',')
-    .map((s) => s.trim())
-    .includes(dateString);
+  if (!isValidDateKey(dateString)) return false;
+  return buildFrozenEpochSet(prefs).has(dateKeyToEpochDay(dateString));
 }
 
 export function parseMoodFromNotes(notes: string | null | undefined): {
@@ -135,11 +337,226 @@ export function getMoodLabel(emoji: string | null): string {
   return MOOD_OPTIONS.find((m) => m.emoji === emoji)?.label ?? '';
 }
 
+interface EntryAggregates {
+  countByDay: Map<number, number>;
+  totalCount: number;
+  totalDays: number;
+  earliestDataDay: number | null;
+}
+
+function buildEntryAggregates(
+  trackerId: string,
+  entries: HabitEntry[],
+  todayEpoch: number
+): EntryAggregates {
+  const countByDay = new Map<number, number>();
+  let totalCount = 0;
+  let earliestDataDay: number | null = null;
+
+  for (const e of entries) {
+    if (e.trackerId !== trackerId) continue;
+    if (!isValidDateKey(e.dateString)) continue;
+    const day = dateKeyToEpochDay(e.dateString);
+    if (day > todayEpoch) continue;
+
+    const count = Math.max(0, e.count || 0);
+    const hasNotes = Boolean(e.notes && e.notes.trim().length > 0);
+    if (count > 0 || hasNotes) {
+      if (earliestDataDay === null || day < earliestDataDay) {
+        earliestDataDay = day;
+      }
+    }
+    if (count > 0) {
+      countByDay.set(day, (countByDay.get(day) ?? 0) + count);
+      totalCount += count;
+    } else if (!countByDay.has(day)) {
+      countByDay.set(day, 0);
+    }
+  }
+
+  let totalDays = 0;
+  for (const c of countByDay.values()) {
+    if (c > 0) totalDays++;
+  }
+
+  return { countByDay, totalCount, totalDays, earliestDataDay };
+}
+
+export function getTrackerStartDate(
+  tracker: Tracker,
+  entries: HabitEntry[],
+  todayOverride?: string
+): string {
+  const today = isValidDateKey(todayOverride) ? todayOverride : getEffectiveTodayDate(0);
+  const todayEpoch = dateKeyToEpochDay(today);
+  const agg = buildEntryAggregates(tracker.id, entries, todayEpoch);
+  const createdEpoch = isValidDateKey(tracker.createdDate)
+    ? dateKeyToEpochDay(tracker.createdDate)
+    : null;
+
+  let startEpoch: number | null = createdEpoch;
+  if (agg.earliestDataDay !== null) {
+    if (startEpoch === null || agg.earliestDataDay < startEpoch) {
+      startEpoch = agg.earliestDataDay;
+    }
+  }
+  return epochDayToDateKey(startEpoch ?? todayEpoch);
+}
+
+export interface ConsistencyResult {
+  pct: number;
+  hits: number;
+  scheduled: number;
+  eligibleDays: number;
+  pausedDays: number;
+}
+
+export function computeTrackerConsistency(
+  tracker: Tracker,
+  entries: HabitEntry[],
+  prefs: PreferencesMap,
+  rangeStart: string,
+  rangeEnd: string,
+  todayOverride?: string
+): ConsistencyResult {
+  const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+  const today = isValidDateKey(todayOverride)
+    ? todayOverride
+    : getEffectiveTodayDate(rollover);
+  const todayEpoch = dateKeyToEpochDay(today);
+
+  if (!isValidDateKey(rangeStart) || !isValidDateKey(rangeEnd)) {
+    return { pct: 0, hits: 0, scheduled: 0, eligibleDays: 0, pausedDays: 0 };
+  }
+
+  const agg = buildEntryAggregates(tracker.id, entries, todayEpoch);
+  const createdEpoch = isValidDateKey(tracker.createdDate)
+    ? dateKeyToEpochDay(tracker.createdDate)
+    : null;
+  let startEpoch = createdEpoch;
+  if (agg.earliestDataDay !== null) {
+    if (startEpoch === null || agg.earliestDataDay < startEpoch) {
+      startEpoch = agg.earliestDataDay;
+    }
+  }
+  if (startEpoch === null) startEpoch = todayEpoch;
+
+  const effectiveStart = Math.max(dateKeyToEpochDay(rangeStart), startEpoch);
+  const effectiveEnd = Math.min(dateKeyToEpochDay(rangeEnd), todayEpoch);
+
+  if (effectiveStart > effectiveEnd) {
+    return { pct: 0, hits: 0, scheduled: 0, eligibleDays: 0, pausedDays: 0 };
+  }
+
+  const isPaused = buildPauseChecker(tracker);
+  const isScheduled = buildScheduleChecker(tracker);
+  const frozenSet = buildFrozenEpochSet(prefs);
+  const vacationBounds = getVacationEpochBounds(prefs);
+  const isVacation = (d: number) =>
+    vacationBounds !== null && d >= vacationBounds.start && d <= vacationBounds.end;
+
+  const target = Math.max(1, tracker.targetCount || 1);
+  const freq = normalizeFrequencyType(tracker.frequencyType);
+
+  let pausedDays = 0;
+  for (let d = effectiveStart; d <= effectiveEnd; d++) {
+    if (isPaused(d)) pausedDays++;
+  }
+
+  if (freq !== 'weekly_quota') {
+    let scheduled = 0;
+    let hits = 0;
+    let eligibleDays = 0;
+
+    for (let d = effectiveStart; d <= effectiveEnd; d++) {
+      if (isPaused(d)) continue;
+      if (!isScheduled(d)) continue;
+      const count = agg.countByDay.get(d) ?? 0;
+      const hit = tracker.type === 'bad' ? count === 0 : count >= target;
+      if ((isVacation(d) || frozenSet.has(d)) && !hit) continue;
+
+      eligibleDays++;
+      scheduled++;
+      if (hit) hits++;
+    }
+
+    const pct = scheduled > 0 ? Math.round((hits / scheduled) * 100) : 0;
+    return { pct, hits, scheduled, eligibleDays, pausedDays };
+  }
+
+  // Weekly quota schedule
+  const wTarget = Math.max(1, tracker.weeklyTarget || 3);
+  const firstWeekStart = getWeekStartEpochDay(effectiveStart);
+  const lastWeekStart = getWeekStartEpochDay(effectiveEnd);
+  const currentWeekStart = getWeekStartEpochDay(todayEpoch);
+
+  let hits = 0;
+  let scheduled = 0;
+  let eligibleDays = 0;
+
+  for (let wStart = firstWeekStart; wStart <= lastWeekStart; wStart += 7) {
+    const wEnd = wStart + 6;
+    const sliceStart = Math.max(wStart, effectiveStart);
+    const sliceEnd = Math.min(wEnd, effectiveEnd);
+
+    let activeInSlice = 0;
+    let hitsInSlice = 0;
+    for (let d = sliceStart; d <= sliceEnd; d++) {
+      if (isPaused(d)) continue;
+      const count = agg.countByDay.get(d) ?? 0;
+      const hit = tracker.type === 'bad' ? count === 0 : count >= target;
+      if ((isVacation(d) || frozenSet.has(d)) && !hit) continue;
+      activeInSlice++;
+      if (hit) hitsInSlice++;
+    }
+
+    if (activeInSlice === 0) continue;
+    eligibleDays += activeInSlice;
+
+    const isOpenCurrentWeek = wStart === currentWeekStart && effectiveEnd === todayEpoch;
+    if (isOpenCurrentWeek) {
+      let remainingActive = 0;
+      for (let d = todayEpoch + 1; d <= wEnd; d++) {
+        if (isPaused(d) || isVacation(d) || frozenSet.has(d)) continue;
+        remainingActive++;
+      }
+      const totalCapacity = activeInSlice + remainingActive;
+      const weekGoal =
+        totalCapacity === 7
+          ? wTarget
+          : Math.max(1, Math.min(totalCapacity, Math.round((wTarget * totalCapacity) / 7)));
+      const minDueSoFar = Math.max(0, weekGoal - remainingActive);
+      const countedHits = Math.min(weekGoal, hitsInSlice);
+      const weekScheduled = Math.max(countedHits, Math.min(activeInSlice, minDueSoFar));
+
+      hits += countedHits;
+      scheduled += weekScheduled;
+    } else {
+      const proratedGoal =
+        activeInSlice === 7
+          ? wTarget
+          : Math.min(activeInSlice, Math.round((wTarget * activeInSlice) / 7));
+      const cap = proratedGoal > 0 ? proratedGoal : activeInSlice;
+      const countedHits = Math.min(cap, hitsInSlice);
+      const weekScheduled = Math.max(countedHits, proratedGoal);
+
+      hits += countedHits;
+      scheduled += weekScheduled;
+    }
+  }
+
+  const pct = scheduled > 0 ? Math.round((hits / scheduled) * 100) : 0;
+  return { pct, hits, scheduled, eligibleDays, pausedDays };
+}
+
 export interface TrackerMetrics {
   currentStreak: number;
   bestStreak: number;
   totalDays: number;
   totalCount: number;
+  successfulDays: number;
+  relapseDays: number;
+  relapseCount: number;
   strengthScore: number; // 0..100
   strengthLabel: string;
   todayCount: number;
@@ -152,210 +569,253 @@ export interface TrackerMetrics {
 export function computeTrackerMetrics(
   tracker: Tracker,
   entries: HabitEntry[],
-  prefs: PreferencesMap
+  prefs: PreferencesMap,
+  todayOverride?: string
 ): TrackerMetrics {
   const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
-  const today = getEffectiveTodayDate(rollover);
+  const today = isValidDateKey(todayOverride)
+    ? todayOverride
+    : getEffectiveTodayDate(rollover);
+  const todayEpoch = dateKeyToEpochDay(today);
 
-  const byDate = new Map<string, HabitEntry>();
-  let totalCount = 0;
-  let totalDays = 0;
-
-  for (const e of entries) {
-    if (e.trackerId !== tracker.id) continue;
-    byDate.set(e.dateString, e);
-    if (e.count > 0) {
-      totalCount += e.count;
-      totalDays += 1;
+  const agg = buildEntryAggregates(tracker.id, entries, todayEpoch);
+  const createdEpoch = isValidDateKey(tracker.createdDate)
+    ? dateKeyToEpochDay(tracker.createdDate)
+    : null;
+  let startEpoch = createdEpoch;
+  if (agg.earliestDataDay !== null) {
+    if (startEpoch === null || agg.earliestDataDay < startEpoch) {
+      startEpoch = agg.earliestDataDay;
     }
   }
+  if (startEpoch === null) startEpoch = todayEpoch;
 
-  const todayCount = byDate.get(today)?.count ?? 0;
+  const isPaused = buildPauseChecker(tracker);
+  const isScheduled = buildScheduleChecker(tracker);
+  const frozenSet = buildFrozenEpochSet(prefs);
+  const vacationBounds = getVacationEpochBounds(prefs);
+  const isVacation = (d: number) =>
+    vacationBounds !== null && d >= vacationBounds.start && d <= vacationBounds.end;
+
+  const todayCount = agg.countByDay.get(todayEpoch) ?? 0;
   const target = Math.max(1, tracker.targetCount || 1);
   const isCompletedToday =
     tracker.type === 'bad' ? todayCount === 0 : todayCount >= target;
 
-  // Weekly quota progress for current week (Mon-Sun)
-  const weekStart = getStartOfWeek(today);
+  // Weekly quota progress for current week (Mon-Sun up to today)
+  const currentWeekStart = getWeekStartEpochDay(todayEpoch);
   let weeklyProgress = 0;
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(weekStart, i);
-    if (d > today) break;
-    const c = byDate.get(d)?.count ?? 0;
-    if (c >= target) weeklyProgress += 1;
+  for (let d = currentWeekStart; d <= todayEpoch; d++) {
+    if (isPaused(d)) continue;
+    const c = agg.countByDay.get(d) ?? 0;
+    if (tracker.type === 'bad' ? c === 0 && d >= startEpoch : c >= target) {
+      weeklyProgress += 1;
+    }
   }
+
+  const freq = normalizeFrequencyType(tracker.frequencyType);
   const weeklyTarget =
-    tracker.frequencyType === 'weekly_quota'
+    freq === 'weekly_quota'
       ? Math.max(1, tracker.weeklyTarget || 3)
       : tracker.weeklyTarget || 0;
 
-  // Compute streaks
   let currentStreak = 0;
   let bestStreak = 0;
   let cleanDays = 0;
+  let successfulDays = 0;
+  let relapseDays = 0;
+  let relapseCount = 0;
 
   if (tracker.type === 'bad') {
-    // Clean days streak: consecutive days without relapse (count === 0) back to earliest or last relapse
-    const allRelapses = entries
-      .filter((e) => e.trackerId === tracker.id && e.count > 0 && e.dateString <= today)
-      .map((e) => e.dateString)
-      .sort();
+    relapseDays = agg.totalDays;
+    relapseCount = agg.totalCount;
 
-    if (allRelapses.length === 0) {
-      // Look at earliest entry or default clean days
-      const anyEntries = entries
-        .filter((e) => e.trackerId === tracker.id)
-        .map((e) => e.dateString)
-        .sort();
-      if (anyEntries.length > 0) {
-        const diff =
-          Math.floor(
-            (parseDateKey(today).getTime() - parseDateKey(anyEntries[0]).getTime()) /
-              86400000
-          ) + 1;
-        cleanDays = Math.max(1, diff);
-      } else {
-        cleanDays = 1;
-      }
-    } else {
-      const lastRelapse = allRelapses[allRelapses.length - 1];
-      if (lastRelapse === today) {
-        cleanDays = 0;
-      } else {
-        cleanDays = Math.floor(
-          (parseDateKey(today).getTime() - parseDateKey(lastRelapse).getTime()) /
-            86400000
-        );
-      }
-    }
-    currentStreak = cleanDays;
-    bestStreak = Math.max(cleanDays, 1);
-  } else if (tracker.frequencyType === 'weekly_quota') {
-    // Weekly streak (consecutive weeks hitting weeklyTarget)
-    const wTarget = Math.max(1, tracker.weeklyTarget || 3);
-    let weekCursor = weekStart;
-    let streak = 0;
-
-    // Check current week
-    if (weeklyProgress >= wTarget) {
-      streak = 1;
-    }
-    // Check previous weeks up to 104 weeks
-    let prevCursor = addDays(weekCursor, -7);
-    let scanning = true;
-    for (let w = 0; w < 104 && scanning; w++) {
-      let hits = 0;
-      for (let d = 0; d < 7; d++) {
-        const ds = addDays(prevCursor, d);
-        if ((byDate.get(ds)?.count ?? 0) >= target) hits++;
-      }
-      if (hits >= wTarget) {
-        streak++;
-        prevCursor = addDays(prevCursor, -7);
-      } else {
-        scanning = false;
-      }
-    }
-    currentStreak = streak;
-
-    // Best weekly streak
-    let run = 0;
-    let maxRun = streak;
-    const allDates = Array.from(byDate.keys()).sort();
-    if (allDates.length > 0) {
-      let cursor = getStartOfWeek(allDates[0]);
-      while (cursor <= weekStart) {
-        let hits = 0;
-        for (let d = 0; d < 7; d++) {
-          const ds = addDays(cursor, d);
-          if ((byDate.get(ds)?.count ?? 0) >= target) hits++;
-        }
-        if (hits >= wTarget) {
-          run++;
-          if (run > maxRun) maxRun = run;
-        } else {
-          run = 0;
-        }
-        cursor = addDays(cursor, 7);
-      }
-    }
-    bestStreak = maxRun;
-  } else {
-    // Daily / Weekdays / Custom days
-    // Current streak walking backward from today (if today incomplete, start from yesterday if yesterday valid)
-    let cursor = today;
-    const todayCompleted = (byDate.get(today)?.count ?? 0) >= target;
-    if (!todayCompleted && !isFrozenOnDate(today, prefs)) {
-      cursor = addDays(today, -1);
-    }
-
-    for (let i = 0; i < 730; i++) {
-      const count = byDate.get(cursor)?.count ?? 0;
-      const scheduled = isScheduledOnDate(tracker, cursor);
-      const frozen = isFrozenOnDate(cursor, prefs);
-      const vacation = isDateInVacation(cursor, prefs);
-      const paused = isTrackerPausedOnDate(tracker, cursor);
-
-      if (count >= target) {
-        currentStreak++;
-      } else if (!scheduled || frozen || vacation || paused) {
-        // Bridge over unscheduled/frozen/vacation days without breaking streak
-      } else {
-        break;
-      }
-      cursor = addDays(cursor, -1);
-    }
-
-    // Best streak across history
-    const sortedDates = Array.from(byDate.keys()).sort();
-    if (sortedDates.length > 0) {
-      let scan = sortedDates[0];
+    if (startEpoch <= todayEpoch) {
       let run = 0;
-      let maxRun = currentStreak;
-      const limit = today;
-      let guard = 0;
-      while (scan <= limit && guard < 1500) {
-        guard++;
-        const count = byDate.get(scan)?.count ?? 0;
-        const scheduled = isScheduledOnDate(tracker, scan);
-        const frozen = isFrozenOnDate(scan, prefs);
-        const vacation = isDateInVacation(scan, prefs);
-
-        if (count >= target) {
+      let maxRun = 0;
+      for (let d = startEpoch; d <= todayEpoch; d++) {
+        if (isPaused(d)) continue;
+        const count = agg.countByDay.get(d) ?? 0;
+        const scheduled = isScheduled(d);
+        if (count > 0) {
+          // Relapse breaks current streak without resetting best streak
+          run = 0;
+        } else if (!scheduled || isVacation(d) || frozenSet.has(d)) {
+          // Bridge rest/vacation/frozen days without breaking or inflating clean days
+        } else {
+          successfulDays++;
           run++;
           if (run > maxRun) maxRun = run;
-        } else if (!scheduled || frozen || vacation) {
-          // keep run
+        }
+      }
+      cleanDays = run;
+      currentStreak = run;
+      bestStreak = maxRun;
+    }
+  } else if (freq === 'weekly_quota') {
+    if (startEpoch <= todayEpoch) {
+      const startWeek = getWeekStartEpochDay(startEpoch);
+      const wTarget = Math.max(1, tracker.weeklyTarget || 3);
+      let run = 0;
+      let maxRun = 0;
+
+      for (let wStart = startWeek; wStart <= currentWeekStart; wStart += 7) {
+        const wEnd = wStart + 6;
+        const effStart = Math.max(wStart, startEpoch);
+        const effEnd = Math.min(wEnd, todayEpoch);
+
+        let activeDaysInWeek = 0;
+        let hitsInWeek = 0;
+        for (let d = effStart; d <= effEnd; d++) {
+          if (isPaused(d)) continue;
+          const count = agg.countByDay.get(d) ?? 0;
+          const hit = count >= target;
+          if ((isVacation(d) || frozenSet.has(d)) && !hit) continue;
+          activeDaysInWeek++;
+          if (hit) {
+            hitsInWeek++;
+            successfulDays++;
+          }
+        }
+
+        if (wStart === currentWeekStart) {
+          let remainingActive = 0;
+          for (let d = todayEpoch + 1; d <= wEnd; d++) {
+            if (isPaused(d) || isVacation(d) || frozenSet.has(d)) continue;
+            remainingActive++;
+          }
+          const totalCapacity = activeDaysInWeek + remainingActive;
+          if (totalCapacity === 0) continue;
+
+          const weekGoal =
+            totalCapacity === 7
+              ? wTarget
+              : Math.max(1, Math.min(totalCapacity, Math.round((wTarget * totalCapacity) / 7)));
+
+          if (hitsInWeek >= weekGoal) {
+            run++;
+            if (run > maxRun) maxRun = run;
+          } else {
+            const todayCompleted =
+              !isPaused(todayEpoch) && (agg.countByDay.get(todayEpoch) ?? 0) >= target;
+            const todayPossible =
+              !isPaused(todayEpoch) &&
+              !isVacation(todayEpoch) &&
+              !frozenSet.has(todayEpoch) &&
+              !todayCompleted
+                ? 1
+                : 0;
+            if (hitsInWeek + remainingActive + todayPossible < weekGoal) {
+              run = 0;
+            }
+          }
+        } else {
+          if (activeDaysInWeek === 0) {
+            // Entire week paused/vacationed: bridge without breaking or incrementing
+            continue;
+          }
+          const weekGoal =
+            activeDaysInWeek === 7
+              ? wTarget
+              : Math.max(
+                  1,
+                  Math.min(activeDaysInWeek, Math.round((wTarget * activeDaysInWeek) / 7))
+                );
+          if (hitsInWeek >= weekGoal) {
+            run++;
+            if (run > maxRun) maxRun = run;
+          } else {
+            run = 0;
+          }
+        }
+      }
+
+      currentStreak = run;
+      bestStreak = maxRun;
+    }
+  } else {
+    // Daily / Weekdays / Custom days (good & misc)
+    if (startEpoch <= todayEpoch) {
+      // Forward scan from startEpoch..todayEpoch for bestStreak & successfulDays
+      let run = 0;
+      let maxRun = 0;
+      for (let d = startEpoch; d <= todayEpoch; d++) {
+        if (isPaused(d)) continue;
+        const count = agg.countByDay.get(d) ?? 0;
+        const scheduled = isScheduled(d);
+        if (count >= target) {
+          if (scheduled) successfulDays++;
+          run++;
+          if (run > maxRun) maxRun = run;
+        } else if (!scheduled || isVacation(d) || frozenSet.has(d)) {
+          // Bridge rest/vacation/frozen days
         } else {
           run = 0;
         }
-        scan = addDays(scan, 1);
       }
-      bestStreak = maxRun;
-    } else {
-      bestStreak = currentStreak;
+
+      // Current streak walking backward from today (if today incomplete, start from yesterday)
+      let cursor = todayEpoch;
+      const todayDone = !isPaused(todayEpoch) && (agg.countByDay.get(todayEpoch) ?? 0) >= target;
+      if (
+        !todayDone &&
+        !isPaused(todayEpoch) &&
+        !frozenSet.has(todayEpoch) &&
+        !isVacation(todayEpoch)
+      ) {
+        cursor = todayEpoch - 1;
+      }
+
+      let activeRun = 0;
+      while (cursor >= startEpoch) {
+        if (isPaused(cursor)) {
+          cursor--;
+          continue;
+        }
+        const count = agg.countByDay.get(cursor) ?? 0;
+        const scheduled = isScheduled(cursor);
+        if (count >= target) {
+          activeRun++;
+        } else if (!scheduled || frozenSet.has(cursor) || isVacation(cursor)) {
+          // Bridge without breaking
+        } else {
+          break;
+        }
+        cursor--;
+      }
+
+      currentStreak = activeRun;
+      bestStreak = Math.max(maxRun, activeRun);
     }
   }
 
-  // Habit Strength (0..100) weighted over recent 30 days + streak momentum
-  let scheduled30 = 0;
-  let hits30 = 0;
-  for (let i = 0; i < 30; i++) {
-    const d = addDays(today, -i);
-    if (isScheduledOnDate(tracker, d)) {
-      scheduled30++;
-      const c = byDate.get(d)?.count ?? 0;
-      if (tracker.type === 'bad') {
-        if (c === 0) hits30++;
-      } else if (c >= target) {
-        hits30++;
-      } else if (c > 0) {
-        hits30 += c / target;
-      }
+  // Habit Strength (0..100) weighted over recent 30 days (respecting startDate, schedule, pauses) + streak momentum
+  const start30Str = epochDayToDateKey(todayEpoch - 29);
+  const consistency30 = computeTrackerConsistency(
+    tracker,
+    entries,
+    prefs,
+    start30Str,
+    today,
+    today
+  );
+  let baseConsistency = (consistency30.pct / 100) * 75;
+  // Preserve fractional multi-count credit within the recent 30-day window for non-bad non-weekly habits
+  if (tracker.type !== 'bad' && freq !== 'weekly_quota' && consistency30.scheduled > 0 && target > 1) {
+    let weightedHits = 0;
+    const effStart30 = Math.max(todayEpoch - 29, startEpoch);
+    for (let d = effStart30; d <= todayEpoch; d++) {
+      if (isPaused(d) || !isScheduled(d)) continue;
+      const c = agg.countByDay.get(d) ?? 0;
+      if ((isVacation(d) || frozenSet.has(d)) && c < target) continue;
+      if (c >= target) weightedHits += 1;
+      else if (c > 0) weightedHits += c / target;
     }
+    baseConsistency = (weightedHits / consistency30.scheduled) * 75;
   }
-  const baseConsistency = scheduled30 > 0 ? (hits30 / scheduled30) * 75 : 0;
-  const streakBonus = Math.min(25, currentStreak * 1.4);
+
+  const streakDaysEquivalent = freq === 'weekly_quota' ? currentStreak * 5 : currentStreak;
+  const streakBonus = Math.min(25, streakDaysEquivalent * 1.4);
   const strengthScore = Math.max(
     0,
     Math.min(100, Math.round(baseConsistency + streakBonus))
@@ -370,8 +830,11 @@ export function computeTrackerMetrics(
   return {
     currentStreak,
     bestStreak,
-    totalDays,
-    totalCount,
+    totalDays: agg.totalDays,
+    totalCount: agg.totalCount,
+    successfulDays,
+    relapseDays,
+    relapseCount,
     strengthScore,
     strengthLabel,
     todayCount,
@@ -389,15 +852,84 @@ export function computeCorrelationInsights(
   activeTracker: Tracker,
   allTrackers: Tracker[],
   allEntries: HabitEntry[],
-  prefs: PreferencesMap
+  prefs: PreferencesMap,
+  todayOverride?: string
 ): string[] {
   const insights: string[] = [];
   const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
-  const today = getEffectiveTodayDate(rollover);
+  const today = isValidDateKey(todayOverride)
+    ? todayOverride
+    : getEffectiveTodayDate(rollover);
+  const todayEpoch = dateKeyToEpochDay(today);
+  const isPaused = buildPauseChecker(activeTracker);
 
   const activeEntries = allEntries.filter(
-    (e) => e.trackerId === activeTracker.id && e.count > 0
+    (e) =>
+      e.trackerId === activeTracker.id &&
+      e.count > 0 &&
+      isValidDateKey(e.dateString) &&
+      dateKeyToEpochDay(e.dateString) <= todayEpoch &&
+      !isPaused(dateKeyToEpochDay(e.dateString))
   );
+
+  const dowLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  if (activeTracker.type === 'bad') {
+    const start14 = epochDayToDateKey(todayEpoch - 13);
+    const recentConsistency = computeTrackerConsistency(
+      activeTracker,
+      allEntries,
+      prefs,
+      start14,
+      today,
+      today
+    );
+
+    if (activeEntries.length === 0) {
+      insights.push(
+        `Zero relapses logged for "${activeTracker.title}" — every active day has been a successful avoidance win.`
+      );
+      if (recentConsistency.scheduled > 0) {
+        insights.push(
+          `Recent avoidance rate: ${recentConsistency.hits} of ${recentConsistency.scheduled} active days clean (${recentConsistency.pct}%).`
+        );
+      }
+      return insights;
+    }
+
+    const dowCounts = new Array(7).fill(0);
+    for (const e of activeEntries) {
+      const dow = getWeekdayFromEpochDay(dateKeyToEpochDay(e.dateString));
+      dowCounts[dow] += 1;
+    }
+    const maxDow = Math.max(...dowCounts);
+    if (maxDow > 0) {
+      const riskIdx = dowCounts.indexOf(maxDow);
+      insights.push(
+        `High-risk weekday: ${dowLabels[riskIdx]} accounts for the most relapses on ${activeTracker.title} (${maxDow} relapse day${maxDow === 1 ? '' : 's'}).`
+      );
+    }
+
+    const moodMap = new Map<string, number>();
+    for (const e of activeEntries) {
+      const { mood } = parseMoodFromNotes(e.notes);
+      if (mood) moodMap.set(mood, (moodMap.get(mood) ?? 0) + 1);
+    }
+    if (moodMap.size > 0) {
+      const [topMood, count] = Array.from(moodMap.entries()).sort((a, b) => b[1] - a[1])[0];
+      const label = getMoodLabel(topMood);
+      insights.push(
+        `Common mood logged on relapse days: ${topMood} ${label ? `(${label})` : ''} across ${count} entr${count === 1 ? 'y' : 'ies'}.`
+      );
+    }
+
+    if (recentConsistency.scheduled > 0) {
+      insights.push(
+        `Recent avoidance rate: ${recentConsistency.hits} of ${recentConsistency.scheduled} active days clean in the last 14 days (${recentConsistency.pct}%).`
+      );
+    }
+    return insights;
+  }
 
   if (activeEntries.length === 0) {
     return [
@@ -407,10 +939,9 @@ export function computeCorrelationInsights(
 
   // 1. Best day of week
   const dowCounts = new Array(7).fill(0);
-  const dowLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   for (const e of activeEntries) {
-    const d = parseDateKey(e.dateString);
-    dowCounts[d.getDay()] += 1;
+    const dow = getWeekdayFromEpochDay(dateKeyToEpochDay(e.dateString));
+    dowCounts[dow] += 1;
   }
   const maxDow = Math.max(...dowCounts);
   if (maxDow > 0) {
@@ -434,14 +965,14 @@ export function computeCorrelationInsights(
     );
   }
 
-  // 3. Cross-habit co-occurrence
+  // 3. Cross-habit co-occurrence (skipping avoidance habits so relapses aren't paired as positive completions)
   const activeDates = new Set(activeEntries.map((e) => e.dateString));
   let bestPartner: { title: string; icon: string; pct: number } | null = null;
   for (const other of allTrackers) {
-    if (other.id === activeTracker.id || other.isArchived) continue;
+    if (other.id === activeTracker.id || other.isArchived || other.type === 'bad') continue;
     const otherDates = new Set(
       allEntries
-        .filter((e) => e.trackerId === other.id && e.count > 0)
+        .filter((e) => e.trackerId === other.id && e.count > 0 && e.dateString <= today)
         .map((e) => e.dateString)
     );
     if (otherDates.size < 2) continue;
@@ -459,16 +990,17 @@ export function computeCorrelationInsights(
       `Habit stack: ${bestPartner.pct}% of days you complete ${activeTracker.title}, you also log ${bestPartner.icon} ${bestPartner.title}.`
     );
   } else {
-    // Last 14 days momentum
-    let recent14 = 0;
-    for (let i = 0; i < 14; i++) {
-      const d = addDays(today, -i);
-      if (activeDates.has(d)) recent14++;
-    }
+    const start14 = epochDayToDateKey(todayEpoch - 13);
+    const recent14 = computeTrackerConsistency(
+      activeTracker,
+      allEntries,
+      prefs,
+      start14,
+      today,
+      today
+    );
     insights.push(
-      `Recent momentum: ${recent14} of the last 14 days logged (${Math.round(
-        (recent14 / 14) * 100
-      )}%).`
+      `Recent momentum: ${recent14.hits} of ${recent14.scheduled} scheduled days completed in the last 14 days (${recent14.pct}%).`
     );
   }
 

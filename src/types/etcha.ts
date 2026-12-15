@@ -122,6 +122,10 @@ export interface Tracker {
   reminderEnabled: boolean;
   reminderTime: string; // "HH:mm"
   pausedUntilDate: string | null; // "YYYY-MM-DD"
+  pausedFromDate?: string | null; // "YYYY-MM-DD"
+  pausedRanges?: { start: string; end: string }[];
+  pausedDates?: string[];
+  createdDate?: string | null; // "YYYY-MM-DD"
   defaultFocusMinutes: number; // 5..180
 }
 

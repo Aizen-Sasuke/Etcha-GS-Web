@@ -374,7 +374,13 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
       title={
         isFuture
           ? 'Upcoming'
-          : `${dayNum}: ${count}/${targetCount}${isFrozen ? ' (Frozen)' : ''}`
+          : `${dayNum}: ${
+              isBadHabit
+                ? count > 0
+                  ? `${count} relapse${count === 1 ? '' : 's'}`
+                  : 'Clean day'
+                : `${count}/${targetCount}`
+            }${isPaused ? ' (Paused)' : ''}${isFrozen ? ' (Frozen)' : ''}`
       }
       className="group relative flex aspect-square w-full min-h-[40px] items-center justify-center disabled:cursor-default"
       style={{

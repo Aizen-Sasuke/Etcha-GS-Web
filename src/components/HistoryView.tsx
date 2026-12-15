@@ -336,10 +336,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           </div>
                           <p
                             className="mt-0.5 text-xs font-semibold tabular-nums"
-                            style={{ color: accentSafe }}
+                            style={{
+                              color:
+                                tracker?.type === 'bad' && entry.count > 0
+                                  ? '#DC2626'
+                                  : accentSafe,
+                            }}
                           >
-                            Count: {entry.count}
-                            {tracker ? ` / ${tracker.targetCount}` : ''}
+                            {tracker?.type === 'bad'
+                              ? entry.count > 0
+                                ? `Relapse: ${entry.count}×`
+                                : 'Clean day (0 relapses)'
+                              : `Count: ${entry.count}${tracker ? ` / ${tracker.targetCount}` : ''}`}
                           </p>
                           {text.trim() && (
                             <p
@@ -430,7 +438,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   {targetTracker?.icon ?? '✨'} {targetTracker?.title ?? target.trackerId}
                 </p>
                 <p className="text-xs" style={{ color: theme.textSecondary }}>
-                  {formatDisplayDate(target.dateString)} · Count: {target.count}
+                  {formatDisplayDate(target.dateString)} ·{' '}
+                  {targetTracker?.type === 'bad'
+                    ? target.count > 0
+                      ? `Relapses: ${target.count}`
+                      : 'Clean day'
+                    : `Count: ${target.count}`}
                 </p>
                 {targetText.trim() && (
                   <p

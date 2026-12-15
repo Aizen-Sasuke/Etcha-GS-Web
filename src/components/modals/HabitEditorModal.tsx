@@ -8,10 +8,15 @@ import {
 } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { contrastOn, rgba } from '../../theme/contrast';
-import { WEEKDAY_ORDER } from '../../utils/habits';
+import {
+  applyPauseUpdate,
+  getEffectiveTodayDate,
+  WEEKDAY_ORDER,
+} from '../../utils/habits';
 
 interface HabitEditorModalProps {
   tracker: Tracker | null; // null = create new
+  todayStr?: string;
   onSave: (tracker: Tracker) => void;
   onArchiveToggle?: (tracker: Tracker) => void;
   onDelete?: (tracker: Tracker) => void;
@@ -36,6 +41,7 @@ const ACCENT_SWATCHES: (string | null)[] = [
 
 export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
   tracker,
+  todayStr,
   onSave,
   onArchiveToggle,
   onDelete,
@@ -43,6 +49,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
 }) => {
   const { theme, onPrimary } = useTheme();
   const isNew = !tracker;
+  const effectiveToday = todayStr || getEffectiveTodayDate(0);
 
   const [title, setTitle] = useState(tracker?.title ?? '');
   const [icon, setIcon] = useState(tracker?.icon ?? '🌱');
@@ -91,6 +98,11 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const pausePatch = applyPauseUpdate(
+      tracker,
+      pausedUntilDate.trim() || null,
+      effectiveToday
+    );
     const saved: Tracker = {
       id: tracker?.id ?? `habit_${Date.now()}`,
       title: title.trim(),
@@ -114,7 +126,11 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
       isArchived: tracker?.isArchived ?? false,
       reminderEnabled,
       reminderTime,
-      pausedUntilDate: pausedUntilDate.trim() || null,
+      pausedUntilDate: pausePatch.pausedUntilDate,
+      pausedFromDate: pausePatch.pausedFromDate,
+      pausedRanges: pausePatch.pausedRanges,
+      ...(tracker?.pausedDates ? { pausedDates: tracker.pausedDates } : {}),
+      createdDate: tracker?.createdDate ?? effectiveToday,
       defaultFocusMinutes: Math.max(5, Math.min(180, defaultFocusMinutes)),
     };
     onSave(saved);
@@ -402,9 +418,21 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
-                Pause Habit Until (optional)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
+                  Pause Habit Until (optional)
+                </label>
+                {pausedUntilDate && (
+                  <button
+                    type="button"
+                    onClick={() => setPausedUntilDate('')}
+                    className="text-[11px] font-semibold underline"
+                    style={{ color: theme.primary }}
+                  >
+                    Resume
+                  </button>
+                )}
+              </div>
               <input
                 type="date"
                 value={pausedUntilDate}

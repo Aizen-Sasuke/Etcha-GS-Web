@@ -523,7 +523,13 @@ export default function App() {
       const nextOrder = exists
         ? saved.sortOrder
         : trackers.reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1;
-      const toPut: Tracker = { ...saved, sortOrder: nextOrder };
+      const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+      const effectiveToday = getEffectiveTodayDate(rollover);
+      const toPut: Tracker = {
+        ...saved,
+        sortOrder: nextOrder,
+        createdDate: saved.createdDate ?? effectiveToday,
+      };
       await db.trackers.put(toPut);
       const nextList = await db.trackers.orderBy('sortOrder').toArray();
       setTrackers(nextList);
@@ -849,6 +855,9 @@ export default function App() {
       {habitEditorTarget !== undefined && (
         <HabitEditorModal
           tracker={habitEditorTarget}
+          todayStr={getEffectiveTodayDate(
+            parseInt(prefs.day_rollover_hour || '0', 10) || 0
+          )}
           onSave={(saved) => void handleSaveTracker(saved)}
           onArchiveToggle={
             habitEditorTarget ? (t) => void handleArchiveToggle(t) : undefined

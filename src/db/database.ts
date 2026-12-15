@@ -11,6 +11,7 @@ import {
   addDays,
   formatNotesWithMood,
   getEffectiveTodayDate,
+  isValidDateKey,
   normalizeFrequencyType,
   parseMoodFromNotes,
 } from '../utils/habits';
@@ -244,8 +245,11 @@ export async function initializeDatabase(): Promise<{
   }
 
   if (existingTrackers.length === 0 && prefRows.length === 0) {
-    const starters = buildStarterTrackers();
     const today = getEffectiveTodayDate(0);
+    const starters = buildStarterTrackers().map((t) => ({
+      ...t,
+      createdDate: t.id === 'sample_mindful' ? addDays(today, -45) : today,
+    }));
     const sampleEntries = buildSampleMindfulEntries(today);
 
     await db.transaction('rw', db.trackers, db.entries, db.preferences, async () => {
@@ -664,7 +668,10 @@ export async function clearDemoData(): Promise<void> {
 
 export async function reloadDemoHabit(): Promise<void> {
   const today = getEffectiveTodayDate(0);
-  const starter = buildStarterTrackers()[0];
+  const starter: Tracker = {
+    ...buildStarterTrackers()[0],
+    createdDate: addDays(today, -45),
+  };
   const sampleEntries = buildSampleMindfulEntries(today);
 
   await db.transaction('rw', db.trackers, db.entries, db.preferences, async () => {
@@ -786,6 +793,29 @@ function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracke
 
   const rawArchived = pickDefined(rawObj.isArchived, rawObj.is_archived, rawObj.archived, false);
   const rawReminder = pickDefined(rawObj.reminderEnabled, rawObj.reminder_enabled, false);
+  const rawPausedFrom = pickDefined(rawObj.pausedFromDate, rawObj.paused_from_date, null);
+  const rawPausedUntil = pickDefined(rawObj.pausedUntilDate, rawObj.paused_until_date, null);
+  const rawCreatedDate = pickDefined(rawObj.createdDate, rawObj.created_date, null);
+  const rawPausedRanges = pickDefined(rawObj.pausedRanges, rawObj.paused_ranges, undefined);
+  const rawPausedDates = pickDefined(rawObj.pausedDates, rawObj.paused_dates, undefined);
+
+  const pausedRanges = Array.isArray(rawPausedRanges)
+    ? rawPausedRanges
+        .filter(
+          (r): r is { start: string; end: string } =>
+            Boolean(
+              r &&
+                typeof r === 'object' &&
+                isValidDateKey((r as { start?: string }).start) &&
+                isValidDateKey((r as { end?: string }).end)
+            )
+        )
+        .map((r) => ({ start: r.start, end: r.end }))
+    : undefined;
+
+  const pausedDates = Array.isArray(rawPausedDates)
+    ? rawPausedDates.filter((d): d is string => typeof d === 'string' && isValidDateKey(d))
+    : undefined;
 
   return {
     id: String(pickDefined(rawObj.id, rawObj.trackerId, rawObj.tracker_id, `habit_${Date.now()}_${idx}`)),
@@ -821,8 +851,17 @@ function sanitizeTracker(rawInput: Record<string, unknown>, idx: number): Tracke
     reminderEnabled: rawReminder === true || rawReminder === 1 || rawReminder === 'true',
     reminderTime: String(pickDefined(rawObj.reminderTime, rawObj.reminder_time, '21:00')),
     pausedUntilDate:
-      (pickDefined(rawObj.pausedUntilDate, rawObj.paused_until_date, null) as string | null) ||
-      null,
+      typeof rawPausedUntil === 'string' && isValidDateKey(rawPausedUntil)
+        ? rawPausedUntil
+        : null,
+    ...(typeof rawPausedFrom === 'string' && isValidDateKey(rawPausedFrom)
+      ? { pausedFromDate: rawPausedFrom }
+      : {}),
+    ...(pausedRanges && pausedRanges.length > 0 ? { pausedRanges } : {}),
+    ...(pausedDates && pausedDates.length > 0 ? { pausedDates } : {}),
+    ...(typeof rawCreatedDate === 'string' && isValidDateKey(rawCreatedDate)
+      ? { createdDate: rawCreatedDate }
+      : {}),
     defaultFocusMinutes: Math.max(
       5,
       Math.min(

@@ -7,11 +7,12 @@ import { accentOnSurface, contrastOn, rgba } from '../theme/contrast';
 import {
   addDays,
   computeCorrelationInsights,
+  computeTrackerConsistency,
   computeTrackerMetrics,
   DAILY_MILESTONES,
   getEffectiveTodayDate,
-  isScheduledOnDate,
-  pad2,
+  getTrackerStartDate,
+  isTrackerPausedOnDate,
   parseDateKey,
   WEEKLY_MILESTONES,
 } from '../utils/habits';
@@ -37,6 +38,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [selectedHeatDay, setSelectedHeatDay] = useState<{
     date: string;
     count: number;
+    status: string;
   } | null>(null);
 
   const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
@@ -64,10 +66,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return computeTrackerMetrics(current, entries, prefs);
   }, [current, entries, prefs]);
 
+  const trackerStartDate = useMemo(() => {
+    if (!current) return todayStr;
+    return getTrackerStartDate(current, entries, todayStr);
+  }, [current, entries, todayStr]);
+
   const trackerEntries = useMemo(() => {
     if (!current) return [];
-    return entries.filter((e) => e.trackerId === current.id && e.count > 0);
-  }, [current, entries]);
+    return entries.filter(
+      (e) =>
+        e.trackerId === current.id &&
+        e.count > 0 &&
+        e.dateString <= todayStr &&
+        !isTrackerPausedOnDate(current, e.dateString)
+    );
+  }, [current, entries, todayStr]);
 
   const scopedEntries = useMemo(() => {
     if (rangeMode === 'all') return trackerEntries;
@@ -103,31 +116,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return { labels, counts, max };
   }, [scopedEntries]);
 
-  // Current Month Consistency
+  // Current Month Consistency (respecting habit creation date, schedule, and paused dates)
   const monthConsistency = useMemo(() => {
-    if (!current) return { pct: 0, hits: 0, scheduled: 0 };
-    const monthPrefix = todayStr.slice(0, 7);
-    const todayDay = parseInt(todayStr.slice(8, 10), 10);
-    let scheduled = 0;
-    let hits = 0;
-    const map = new Map(trackerEntries.map((e) => [e.dateString, e.count]));
-    for (let d = 1; d <= todayDay; d++) {
-      const ds = `${monthPrefix}-${pad2(d)}`;
-      if (isScheduledOnDate(current, ds)) {
-        scheduled++;
-        const c = map.get(ds) ?? 0;
-        if (current.type === 'bad' ? c === 0 : c >= current.targetCount) hits++;
-      }
-    }
-    const pct = scheduled > 0 ? Math.round((hits / scheduled) * 100) : 0;
-    return { pct, hits, scheduled };
-  }, [current, trackerEntries, todayStr]);
+    if (!current) return { pct: 0, hits: 0, scheduled: 0, eligibleDays: 0, pausedDays: 0 };
+    const monthStart = `${todayStr.slice(0, 7)}-01`;
+    return computeTrackerConsistency(current, entries, prefs, monthStart, todayStr, todayStr);
+  }, [current, entries, prefs, todayStr]);
 
   // 365-Day Heatmap (53 columns x 7 rows)
   const heatmap = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of trackerEntries) {
-      map.set(e.dateString, e.count);
+      map.set(e.dateString, (map.get(e.dateString) ?? 0) + e.count);
     }
 
     const start365 = addDays(todayStr, -364);
@@ -135,29 +135,48 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     const mondayOffset = startDow === 0 ? 6 : startDow - 1;
     const gridStart = addDays(start365, -mondayOffset);
 
-    const weeks: { date: string; count: number; inRange: boolean }[][] = [];
+    const weeks: {
+      date: string;
+      count: number;
+      inRange: boolean;
+      isPaused: boolean;
+      isBeforeStart: boolean;
+    }[][] = [];
     let cursor = gridStart;
     let activeDays365 = 0;
     let totalCount365 = 0;
+    let cleanDays365 = 0;
 
     for (let w = 0; w < 53; w++) {
-      const col: { date: string; count: number; inRange: boolean }[] = [];
+      const col: {
+        date: string;
+        count: number;
+        inRange: boolean;
+        isPaused: boolean;
+        isBeforeStart: boolean;
+      }[] = [];
       for (let r = 0; r < 7; r++) {
         const inRange = cursor >= start365 && cursor <= todayStr;
-        const count = inRange ? map.get(cursor) ?? 0 : 0;
-        if (inRange && count > 0) {
-          activeDays365++;
-          totalCount365 += count;
+        const isPaused = Boolean(current && inRange && isTrackerPausedOnDate(current, cursor));
+        const isBeforeStart = inRange && cursor < trackerStartDate;
+        const count = inRange && !isPaused ? map.get(cursor) ?? 0 : 0;
+        if (inRange && !isPaused && !isBeforeStart) {
+          if (count > 0) {
+            activeDays365++;
+            totalCount365 += count;
+          } else if (current?.type === 'bad') {
+            cleanDays365++;
+          }
         }
-        col.push({ date: cursor, count, inRange });
+        col.push({ date: cursor, count, inRange, isPaused, isBeforeStart });
         cursor = addDays(cursor, 1);
       }
       weeks.push(col);
       if (cursor > todayStr) break;
     }
 
-    return { weeks, activeDays365, totalCount365 };
-  }, [trackerEntries, todayStr]);
+    return { weeks, activeDays365, totalCount365, cleanDays365 };
+  }, [current, trackerEntries, trackerStartDate, todayStr]);
 
   const insights = useMemo(() => {
     if (!current) return [];
@@ -174,6 +193,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     );
   }
 
+  const isAvoidance = current.type === 'bad';
   const milestones =
     current.frequencyType === 'weekly_quota'
       ? WEEKLY_MILESTONES
@@ -274,19 +294,27 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
-                Total logged days
+                {isAvoidance ? 'Clean days' : 'Total logged days'}
               </p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
-                {metrics.totalDays}
+                {isAvoidance ? metrics.successfulDays : metrics.totalDays}
               </p>
             </motion.div>
             <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
-                Total count
+                {isAvoidance ? 'Relapses' : 'Total count'}
               </p>
-              <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
-                {metrics.totalCount}
+              <p
+                className="mt-1.5 text-2xl font-bold tabular-nums"
+                style={{ color: isAvoidance && metrics.relapseCount > 0 ? '#DC2626' : theme.textPrimary }}
+              >
+                {isAvoidance ? metrics.relapseCount : metrics.totalCount}
               </p>
+              {isAvoidance && (
+                <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+                  {metrics.relapseDays} relapse day{metrics.relapseDays === 1 ? '' : 's'}
+                </p>
+              )}
             </motion.div>
             <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
@@ -301,7 +329,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </motion.div>
             <motion.div whileHover={{ y: -2 }} className="rounded-3xl p-4 glass-card">
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
-                Active / Best streak
+                {isAvoidance ? 'Clean / Best streak' : 'Active / Best streak'}
               </p>
               <p className="mt-1.5 text-2xl font-bold tabular-nums" style={{ color: theme.textPrimary }}>
                 {metrics.currentStreak}
@@ -318,7 +346,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span style={{ color: theme.textPrimary }}>
-                  This Month Consistency ({monthConsistency.hits}/{monthConsistency.scheduled} scheduled)
+                  {isAvoidance
+                    ? `This Month Clean Rate (${monthConsistency.hits}/${monthConsistency.scheduled} clean days)`
+                    : `This Month Consistency (${monthConsistency.hits}/${monthConsistency.scheduled} scheduled)`}
                 </span>
                 <span className="tabular-nums" style={{ color: habitAccentSafe }}>
                   {monthConsistency.pct}%
@@ -383,13 +413,17 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="rounded-3xl p-5 glass-card space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                  Monthly Trend
+                  {isAvoidance ? 'Monthly Relapses' : 'Monthly Trend'}
                 </h2>
-                <TrendingUp className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                <TrendingUp
+                  className="h-4 w-4"
+                  style={{ color: isAvoidance ? '#DC2626' : habitAccentSafe }}
+                />
               </div>
               <div className="flex h-44 items-end gap-1.5 pt-2">
                 {monthlyData.months.map((m, idx) => {
                   const hPct = Math.max(6, Math.round((m.count / monthlyData.max) * 100));
+                  const barTint = isAvoidance ? '#DC2626' : habitAccent;
                   return (
                     <div
                       key={m.label}
@@ -408,17 +442,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           animate={{ scaleY: 1, opacity: 1 }}
                           transition={{ delay: idx * 0.025 }}
                           className={`w-full rounded-t-lg ${
-                            m.count > 0 && !current.accentColor ? 'theme-chart-bar' : ''
+                            m.count > 0 && !current.accentColor && !isAvoidance
+                              ? 'theme-chart-bar'
+                              : ''
                           }`}
                           style={{
                             transformOrigin: 'bottom',
                             height: `${m.count > 0 ? hPct : 5}%`,
-                            ...(m.count > 0 && !current.accentColor
+                            ...(m.count > 0 && !current.accentColor && !isAvoidance
                               ? {}
                               : {
                                   backgroundColor:
                                     m.count > 0
-                                      ? habitAccent
+                                      ? barTint
                                       : rgba(theme.border, 0.14),
                                 }),
                           }}
@@ -440,14 +476,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="rounded-3xl p-5 glass-card space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                  Day-of-Week Rhythm
+                  {isAvoidance ? 'Relapse Day-of-Week' : 'Day-of-Week Rhythm'}
                 </h2>
-                <Flame className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                <Flame
+                  className="h-4 w-4"
+                  style={{ color: isAvoidance ? '#DC2626' : habitAccentSafe }}
+                />
               </div>
               <div className="flex h-44 items-end gap-2.5 pt-2">
                 {dowData.labels.map((lbl, idx) => {
                   const val = dowData.counts[idx];
                   const hPct = Math.max(6, Math.round((val / dowData.max) * 100));
+                  const barTint = isAvoidance ? '#DC2626' : habitAccent;
                   return (
                     <div
                       key={lbl}
@@ -466,16 +506,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           animate={{ scaleY: 1, opacity: 1 }}
                           transition={{ delay: idx * 0.03 }}
                           className={`w-full rounded-t-xl ${
-                            val > 0 && !current.accentColor ? 'theme-chart-bar' : ''
+                            val > 0 && !current.accentColor && !isAvoidance
+                              ? 'theme-chart-bar'
+                              : ''
                           }`}
                           style={{
                             transformOrigin: 'bottom',
                             height: `${val > 0 ? hPct : 5}%`,
-                            ...(val > 0 && !current.accentColor
+                            ...(val > 0 && !current.accentColor && !isAvoidance
                               ? {}
                               : {
                                   backgroundColor:
-                                    val > 0 ? habitAccent : rgba(theme.border, 0.14),
+                                    val > 0 ? barTint : rgba(theme.border, 0.14),
                                 }),
                           }}
                         />
@@ -572,10 +614,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
-                365-Day Contribution Heatmap
+                {isAvoidance
+                  ? '365-Day Avoidance & Relapse Heatmap'
+                  : '365-Day Contribution Heatmap'}
               </h2>
               <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
-                {heatmap.activeDays365} active days · {heatmap.totalCount365} total check-ins over the past year
+                {isAvoidance
+                  ? `${heatmap.cleanDays365} clean days · ${heatmap.activeDays365} relapse days (${heatmap.totalCount365} relapses) over the past year`
+                  : `${heatmap.activeDays365} active days · ${heatmap.totalCount365} total check-ins over the past year`}
               </p>
             </div>
             {selectedHeatDay && (
@@ -586,7 +632,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 className="rounded-xl px-3 py-1.5 text-xs font-semibold tabular-nums glass-elevated"
                 style={{ color: theme.textPrimary }}
               >
-                {selectedHeatDay.date}: {selectedHeatDay.count}×
+                {selectedHeatDay.date}: {selectedHeatDay.status}
               </motion.div>
             )}
           </div>
@@ -607,10 +653,32 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       if (!cell.inRange) {
                         return <div key={cell.date} className="h-3.5 w-3.5 lg:h-4 lg:w-4" />;
                       }
-                      const intensity =
-                        cell.count === 0
-                          ? 0
-                          : Math.min(1, 0.35 + (cell.count / Math.max(1, current.targetCount)) * 0.65);
+
+                      let cellBg = rgba(theme.border, theme.isDark ? 0.18 : 0.09);
+                      let statusText = `${cell.count}×`;
+
+                      if (cell.isPaused) {
+                        cellBg = rgba(theme.textSecondary, 0.12);
+                        statusText = 'Paused';
+                      } else if (cell.isBeforeStart) {
+                        cellBg = rgba(theme.border, 0.06);
+                        statusText = 'Before start';
+                      } else if (isAvoidance) {
+                        if (cell.count > 0) {
+                          const relAlpha = Math.min(1, 0.48 + cell.count * 0.22);
+                          cellBg = rgba('#DC2626', relAlpha);
+                          statusText = `${cell.count}× relapse`;
+                        } else {
+                          cellBg = rgba(habitAccent, 0.32);
+                          statusText = 'Clean day';
+                        }
+                      } else if (cell.count > 0) {
+                        const intensity = Math.min(
+                          1,
+                          0.35 + (cell.count / Math.max(1, current.targetCount)) * 0.65
+                        );
+                        cellBg = rgba(habitAccent, intensity);
+                      }
 
                       return (
                         <motion.button
@@ -618,19 +686,22 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           whileHover={{ scale: 1.35 }}
                           whileTap={{ scale: 0.85 }}
                           onClick={() =>
-                            setSelectedHeatDay({ date: cell.date, count: cell.count })
+                            setSelectedHeatDay({
+                              date: cell.date,
+                              count: cell.count,
+                              status: statusText,
+                            })
                           }
                           onMouseEnter={() =>
-                            setSelectedHeatDay({ date: cell.date, count: cell.count })
+                            setSelectedHeatDay({
+                              date: cell.date,
+                              count: cell.count,
+                              status: statusText,
+                            })
                           }
-                          title={`${cell.date}: ${cell.count}`}
+                          title={`${cell.date}: ${statusText}`}
                           className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px]"
-                          style={{
-                            backgroundColor:
-                              intensity === 0
-                                ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
-                                : rgba(habitAccent, intensity),
-                          }}
+                          style={{ backgroundColor: cellBg }}
                         />
                       );
                     })}
@@ -640,22 +711,48 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-1.5 text-[11px]" style={{ color: theme.textSecondary }}>
-            <span>Less</span>
-            {[0, 0.35, 0.6, 0.8, 1].map((alpha, i) => (
-              <span
-                key={i}
-                className="h-3 w-3 rounded-[3px]"
-                style={{
-                  backgroundColor:
-                    alpha === 0
-                      ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
-                      : rgba(habitAccent, alpha),
-                }}
-              />
-            ))}
-            <span>More</span>
-          </div>
+          {isAvoidance ? (
+            <div className="flex items-center justify-end gap-3 text-[11px]" style={{ color: theme.textSecondary }}>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="h-3 w-3 rounded-[3px]"
+                  style={{ backgroundColor: rgba(habitAccent, 0.32) }}
+                />
+                Clean
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="h-3 w-3 rounded-[3px]"
+                  style={{ backgroundColor: rgba(theme.textSecondary, 0.12) }}
+                />
+                Paused / N/A
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="h-3 w-3 rounded-[3px]"
+                  style={{ backgroundColor: rgba('#DC2626', 0.8) }}
+                />
+                Relapse
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-end gap-1.5 text-[11px]" style={{ color: theme.textSecondary }}>
+              <span>Less</span>
+              {[0, 0.35, 0.6, 0.8, 1].map((alpha, i) => (
+                <span
+                  key={i}
+                  className="h-3 w-3 rounded-[3px]"
+                  style={{
+                    backgroundColor:
+                      alpha === 0
+                        ? rgba(theme.border, theme.isDark ? 0.18 : 0.09)
+                        : rgba(habitAccent, alpha),
+                  }}
+                />
+              ))}
+              <span>More</span>
+            </div>
+          )}
         </motion.div>
       )}
       </AnimatePresence>

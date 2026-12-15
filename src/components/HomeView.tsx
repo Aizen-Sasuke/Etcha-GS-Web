@@ -659,8 +659,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
                 <p className="mt-1 text-xs tabular-nums" style={{ color: theme.textSecondary }}>
                   Best: {currentMetrics.bestStreak}{' '}
-                  {current.frequencyType === 'weekly_quota' ? 'wks' : 'days'} · Total:{' '}
-                  {currentMetrics.totalCount}
+                  {current.frequencyType === 'weekly_quota' ? 'wks' : 'days'} ·{' '}
+                  {current.type === 'bad' ? 'Relapses' : 'Total'}:{' '}
+                  {current.type === 'bad'
+                    ? currentMetrics.relapseCount
+                    : currentMetrics.totalCount}
                 </p>
               </div>
 
@@ -865,7 +868,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               {metrics.weeklyProgress}/{metrics.weeklyTarget} this wk
                             </span>
                           ) : tracker.type === 'bad' ? (
-                            <span>{metrics.cleanDays}d clean</span>
+                            metrics.todayCount > 0 ? (
+                              <span className="font-semibold text-red-500">
+                                {metrics.todayCount} relapse{metrics.todayCount === 1 ? '' : 's'} today
+                              </span>
+                            ) : (
+                              <span>{metrics.cleanDays}d clean</span>
+                            )
                           ) : (
                             <span>{metrics.currentStreak}d streak</span>
                           )}
@@ -892,11 +901,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums"
                       style={{
                         backgroundColor:
-                          tracker.type !== 'bad' && isDone
+                          tracker.type === 'bad' && metrics.todayCount > 0
+                            ? rgba('#DC2626', 0.16)
+                            : tracker.type !== 'bad' && isDone
                             ? tAccent
                             : rgba(theme.border, theme.isDark ? 0.16 : 0.08),
                         color:
-                          tracker.type !== 'bad' && isDone
+                          tracker.type === 'bad' && metrics.todayCount > 0
+                            ? '#DC2626'
+                            : tracker.type !== 'bad' && isDone
                             ? contrastOn(tAccent)
                             : theme.textPrimary,
                       }}
