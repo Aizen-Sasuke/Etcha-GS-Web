@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Minus, Plus, Snowflake, Trash2, X } from 'lucide-react';
 import { HabitEntry, MOOD_OPTIONS, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -8,6 +8,7 @@ import {
   formatNotesWithMood,
   parseMoodFromNotes,
 } from '../../utils/habits';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface DayDetailSheetProps {
   tracker: Tracker;
@@ -35,6 +36,8 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, true);
   const parsed = parseMoodFromNotes(entry?.notes);
 
   const [count, setCount] = useState(entry?.count ?? 0);
@@ -68,6 +71,11 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="day-detail-title"
+        tabIndex={-1}
         className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:pb-5 glass-modal space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
@@ -77,11 +85,12 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
             <span
               className="flex h-11 w-11 items-center justify-center rounded-2xl text-2xl"
               style={{ backgroundColor: rgba(tAccent, 0.16) }}
+              aria-hidden="true"
             >
               {tracker.icon}
             </span>
             <div>
-              <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
+              <h2 id="day-detail-title" className="text-base font-bold" style={{ color: theme.textPrimary }}>
                 {tracker.title}
               </h2>
               <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -171,7 +180,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
                 }
               }}
               className="rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
-              style={{ backgroundColor: '#0284C7', color: '#FFFFFF' }}
+              style={{ backgroundColor: '#0369A1', color: '#FFFFFF' }}
             >
               Freeze Day
             </button>
@@ -189,6 +198,8 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
               return (
                 <button
                   key={m.emoji}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => setMood((prev) => (prev === m.emoji ? null : m.emoji))}
                   className="theme-chip flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
                   style={{
@@ -209,10 +220,11 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
 
         {/* Notes */}
         <div className="space-y-1.5">
-          <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
+          <label htmlFor="day-detail-notes" className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
             Reflection Notes
           </label>
           <textarea
+            id="day-detail-notes"
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -225,7 +237,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
         {saveError && (
           <p
             role="alert"
-            className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+            className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-400"
           >
             {saveError}
           </p>
@@ -239,7 +251,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
                 type="button"
                 disabled={isSaving || isDeleting}
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle disabled:opacity-50"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-700 dark:text-red-400 glass-subtle disabled:opacity-50"
               >
                 <Trash2 className="h-4 w-4" />
                 <span>Delete Entry</span>

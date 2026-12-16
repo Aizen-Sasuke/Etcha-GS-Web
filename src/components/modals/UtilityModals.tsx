@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArchiveRestore, Plane, Plus, Trash2, X } from 'lucide-react';
 import { MOOD_OPTIONS, PreferencesMap, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { formatNotesWithMood, getEffectiveTodayDate } from '../../utils/habits';
+import { useDialogFocus } from '../../utils/a11y';
 import {
   cancelDeleteTarget,
   confirmDeleteTarget,
@@ -21,9 +22,13 @@ export const ArchivedHabitsModal: React.FC<{
   onClose: () => void;
 }> = ({ archivedTrackers, onRestore, onDelete, onClose }) => {
   const { theme, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const alertDialogRef = useRef<HTMLDivElement>(null);
   const [deleteState, setDeleteState] = useState(() =>
     initialDeleteState<Tracker>()
   );
+  useDialogFocus(dialogRef, true);
+  useDialogFocus(alertDialogRef, Boolean(deleteState.pendingTarget));
 
   useEffect(() => {
     if (!deleteState.pendingTarget) return;
@@ -42,6 +47,11 @@ export const ArchivedHabitsModal: React.FC<{
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="archived-habits-title"
+        tabIndex={-1}
         className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -49,13 +59,18 @@ export const ArchivedHabitsModal: React.FC<{
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
-          <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+          <h2
+            id="archived-habits-title"
+            className="text-lg font-bold"
+            style={{ color: theme.textPrimary }}
+          >
             Archived Habits
           </h2>
           <button
             onClick={onClose}
-            aria-label="Close"
+            aria-label="Close Archived Habits"
             className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+            style={{ color: theme.textPrimary }}
           >
             <X className="h-4 w-4" />
           </button>
@@ -97,7 +112,7 @@ export const ArchivedHabitsModal: React.FC<{
                     onClick={() => setDeleteState((s) => requestDeleteTarget(s, t))}
                     aria-label={`Delete ${t.title} permanently`}
                     title="Delete permanently"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated text-red-500"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated text-red-700 dark:text-red-400"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -119,14 +134,16 @@ export const ArchivedHabitsModal: React.FC<{
               }}
             >
               <div
+                ref={alertDialogRef}
                 role="alertdialog"
                 aria-modal="true"
                 aria-labelledby="archived-delete-dialog-title"
+                tabIndex={-1}
                 className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-500">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-700 dark:text-red-400">
                     <AlertTriangle className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -156,7 +173,7 @@ export const ArchivedHabitsModal: React.FC<{
                 </div>
 
                 {deleteState.error && (
-                  <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500">
+                  <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-400">
                     {deleteState.error}
                   </p>
                 )}
@@ -206,12 +223,14 @@ export const VacationModeModal: React.FC<{
   onClose: () => void;
 }> = ({ prefs, onSave, onClose }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const today = getEffectiveTodayDate(0);
   const [enabled, setEnabled] = useState(prefs.vacation_enabled === 'true');
   const [startDate, setStartDate] = useState(prefs.vacation_start_date || today);
   const [endDate, setEndDate] = useState(prefs.vacation_end_date || today);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  useDialogFocus(dialogRef, true);
 
   const handleSave = async () => {
     if (isSaving) return;
@@ -238,20 +257,30 @@ export const VacationModeModal: React.FC<{
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vacation-modal-title"
+        tabIndex={-1}
         className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Plane className="h-5 w-5" style={{ color: accentSafe }} />
-            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h2
+              id="vacation-modal-title"
+              className="text-lg font-bold"
+              style={{ color: theme.textPrimary }}
+            >
               Vacation Mode
             </h2>
           </div>
           <button
             onClick={onClose}
-            aria-label="Close"
+            aria-label="Close Vacation Mode"
             className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+            style={{ color: theme.textPrimary }}
           >
             <X className="h-4 w-4" />
           </button>
@@ -276,10 +305,15 @@ export const VacationModeModal: React.FC<{
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            <label
+              htmlFor="vacation-start-date"
+              className="text-xs font-semibold"
+              style={{ color: theme.textSecondary }}
+            >
               Start Date
             </label>
             <input
+              id="vacation-start-date"
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
@@ -288,10 +322,15 @@ export const VacationModeModal: React.FC<{
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            <label
+              htmlFor="vacation-end-date"
+              className="text-xs font-semibold"
+              style={{ color: theme.textSecondary }}
+            >
               End Date
             </label>
             <input
+              id="vacation-end-date"
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
@@ -304,7 +343,7 @@ export const VacationModeModal: React.FC<{
         {saveError && (
           <p
             role="alert"
-            className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500"
+            className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-400"
           >
             {saveError}
           </p>
@@ -345,6 +384,7 @@ export const PastLogModal: React.FC<{
   onClose: () => void;
 }> = ({ trackers, defaultTrackerId, onSaveLog, onClose }) => {
   const { theme, onPrimary } = useTheme();
+  const dialogRef = useRef<HTMLFormElement>(null);
   const today = getEffectiveTodayDate(0);
   const [trackerId, setTrackerId] = useState(
     defaultTrackerId || trackers[0]?.id || ''
@@ -355,6 +395,7 @@ export const PastLogModal: React.FC<{
   const [text, setText] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  useDialogFocus(dialogRef, true);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -378,29 +419,44 @@ export const PastLogModal: React.FC<{
       onClick={onClose}
     >
       <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="past-log-modal-title"
+        tabIndex={-1}
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+          <h2
+            id="past-log-modal-title"
+            className="text-lg font-bold"
+            style={{ color: theme.textPrimary }}
+          >
             Add Past Log
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label="Close Add Past Log"
             className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+            style={{ color: theme.textPrimary }}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+          <label
+            htmlFor="past-log-habit"
+            className="text-xs font-semibold"
+            style={{ color: theme.textSecondary }}
+          >
             Habit
           </label>
           <select
+            id="past-log-habit"
             value={trackerId}
             onChange={(e) => setTrackerId(e.target.value)}
             className="h-11 w-full rounded-2xl px-3.5 text-sm font-semibold glass-subtle"
@@ -416,10 +472,15 @@ export const PastLogModal: React.FC<{
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            <label
+              htmlFor="past-log-date"
+              className="text-xs font-semibold"
+              style={{ color: theme.textSecondary }}
+            >
               Date
             </label>
             <input
+              id="past-log-date"
               type="date"
               max={today}
               value={dateString}
@@ -429,10 +490,15 @@ export const PastLogModal: React.FC<{
             />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            <label
+              htmlFor="past-log-count"
+              className="text-xs font-semibold"
+              style={{ color: theme.textSecondary }}
+            >
               Count
             </label>
             <input
+              id="past-log-count"
               type="number"
               min={1}
               max={99}
@@ -444,11 +510,12 @@ export const PastLogModal: React.FC<{
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Mood tag">
           {MOOD_OPTIONS.map((m) => (
             <button
               type="button"
               key={m.emoji}
+              aria-pressed={mood === m.emoji}
               onClick={() => setMood((prev) => (prev === m.emoji ? null : m.emoji))}
               className="flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold"
               style={{
@@ -471,6 +538,7 @@ export const PastLogModal: React.FC<{
           rows={3}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          aria-label="Reflection note"
           placeholder="Optional reflection note..."
           className="w-full rounded-2xl p-3 text-sm glass-subtle"
           style={{ color: theme.textPrimary }}
@@ -479,7 +547,7 @@ export const PastLogModal: React.FC<{
         {saveError && (
           <p
             role="alert"
-            className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500"
+            className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-400"
           >
             {saveError}
           </p>

@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Check, X } from 'lucide-react';
 import { FontKey } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { FONT_DEFINITIONS } from '../../theme/themes';
 import { rgba } from '../../theme/contrast';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface TypographyStudioModalProps {
   selectedFont: FontKey;
@@ -17,6 +18,8 @@ export const TypographyStudioModal: React.FC<TypographyStudioModalProps> = ({
   onClose,
 }) => {
   const { theme, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, true);
   const activeDef =
     FONT_DEFINITIONS.find((f) => f.id === selectedFont) ?? FONT_DEFINITIONS[0];
 
@@ -26,6 +29,11 @@ export const TypographyStudioModal: React.FC<TypographyStudioModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="typography-studio-title"
+        tabIndex={-1}
         className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -34,7 +42,11 @@ export const TypographyStudioModal: React.FC<TypographyStudioModalProps> = ({
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
           <div>
-            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h2
+              id="typography-studio-title"
+              className="text-lg font-bold"
+              style={{ color: theme.textPrimary }}
+            >
               Typography Studio
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -75,6 +87,7 @@ export const TypographyStudioModal: React.FC<TypographyStudioModalProps> = ({
                 <button
                   key={f.id}
                   onClick={() => onSelectFont(f.id)}
+                  aria-pressed={active}
                   className="flex min-h-[64px] items-center justify-between gap-3 rounded-2xl p-4 text-left transition-all"
                   style={{
                     fontFamily: f.cssFamily,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, Edit3, FileText, Plus, Search, Trash2 } from 'lucide-react';
 import { HabitEntry, MOOD_OPTIONS, PreferencesMap, Tracker } from '../types/etcha';
@@ -18,6 +18,7 @@ import {
   requestDeleteTarget,
   startConfirmDelete,
 } from '../utils/deleteConfirmation';
+import { useDialogFocus } from '../utils/a11y';
 
 interface HistoryViewProps {
   trackers: Tracker[];
@@ -39,6 +40,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onOpenAddPastLog,
 }) => {
   const { theme, accentSafe, onPrimary } = useTheme();
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [range, setRange] = useState<RangeFilter>('all');
   const [notesOnly, setNotesOnly] = useState(false);
@@ -47,6 +49,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [deleteState, setDeleteState] = useState(() =>
     initialDeleteState<HabitEntry>()
   );
+  useDialogFocus(deleteDialogRef, Boolean(deleteState.pendingTarget));
 
   useEffect(() => {
     if (!deleteState.pendingTarget) return;
@@ -161,6 +164,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search history logs"
               placeholder="Search notes, YYYY-MM-DD, or habit..."
               className="theme-input min-h-[42px] w-full rounded-2xl pl-10 pr-4 text-sm"
               style={{ color: theme.textPrimary }}
@@ -183,7 +187,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </select>
 
           {/* Range chips */}
-          <div className="grid grid-cols-2 gap-1 rounded-xl p-1 glass-subtle">
+          <div
+            className="grid grid-cols-2 gap-1 rounded-xl p-1 glass-subtle"
+            role="group"
+            aria-label="Filter by date range"
+          >
             {(
               [
                 { id: 'all', label: 'All Time' },
@@ -196,6 +204,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               return (
                 <button
                   key={r.id}
+                  aria-pressed={active}
                   onClick={() => setRange(r.id)}
                   className="relative min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
                   style={{
@@ -216,8 +225,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
 
           {/* Notes Only + Mood Chips */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter by notes and mood"
+          >
             <motion.button
+              aria-pressed={notesOnly}
               whileHover={{ scale: 1.04 }}
               whileTap={{ scale: 0.92 }}
               onClick={() => setNotesOnly((v) => !v)}
@@ -241,6 +255,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               return (
                 <motion.button
                   key={m.emoji}
+                  aria-pressed={active}
+                  aria-label={`Filter by ${m.label} mood`}
                   whileHover={{ scale: 1.08 }}
                   whileTap={{ scale: 0.88 }}
                   onClick={() =>
@@ -339,7 +355,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                             style={{
                               color:
                                 tracker?.type === 'bad' && entry.count > 0
-                                  ? '#DC2626'
+                                  ? theme.isDark
+                                    ? '#F87171'
+                                    : '#B91C1C'
                                   : accentSafe,
                             }}
                           >
@@ -366,7 +384,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                             whileHover={{ scale: 1.08 }}
                             whileTap={{ scale: 0.88 }}
                             onClick={() => onEditEntry(tracker, entry.dateString)}
-                            aria-label="Edit log"
+                            aria-label={`Edit ${tracker.title} log for ${entry.dateString}`}
                             className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
                             style={{ color: theme.textPrimary }}
                           >
@@ -379,8 +397,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           onClick={() =>
                             setDeleteState((s) => requestDeleteTarget(s, entry))
                           }
-                          aria-label="Delete log"
-                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-500"
+                          aria-label={`Delete ${tracker?.title ?? entry.trackerId} log for ${entry.dateString}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-700 dark:text-red-400"
                         >
                           <Trash2 className="h-4 w-4" />
                         </motion.button>
@@ -409,14 +427,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             }}
           >
             <div
+              ref={deleteDialogRef}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby="history-delete-dialog-title"
+              tabIndex={-1}
               className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-500">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-700 dark:text-red-400">
                   <AlertTriangle className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 space-y-1">
@@ -456,7 +476,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </div>
 
               {deleteState.error && (
-                <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500">
+                <p
+                  role="alert"
+                  className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-400"
+                >
                   {deleteState.error}
                 </p>
               )}

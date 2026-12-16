@@ -194,6 +194,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   }
 
   const isAvoidance = current.type === 'bad';
+  const errorSafe = theme.isDark ? '#F87171' : '#B91C1C';
   const milestones =
     current.frequencyType === 'weekly_quota'
       ? WEEKLY_MILESTONES
@@ -215,8 +216,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
 
         {/* Sub-tab switch */}
-        <div className="flex items-center gap-1 rounded-2xl p-1 glass-subtle">
+        <div
+          className="flex items-center gap-1 rounded-2xl p-1 glass-subtle"
+          role="tablist"
+          aria-label="Analytics view mode"
+        >
           <button
+            role="tab"
+            aria-selected={subTab === 'overview'}
             onClick={() => setSubTab('overview')}
             className="relative min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             style={{
@@ -233,6 +240,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <span className="relative z-10">Analytics & Streaks</span>
           </button>
           <button
+            role="tab"
+            aria-selected={subTab === 'heatmap'}
             onClick={() => setSubTab('heatmap')}
             className="relative min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             style={{
@@ -252,13 +261,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       </div>
 
       {/* Habit selector chips (includes archived habits with preserved logs) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+      <div
+        className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+        role="group"
+        aria-label="Select habit to inspect"
+      >
         {trackers.map((t) => {
           const selected = t.id === current.id;
           const tAccent = t.accentColor || theme.primary;
           return (
             <motion.button
               key={t.id}
+              aria-pressed={selected}
               whileHover={{ y: -2 }}
               whileTap={{ scale: 0.95 }}
               onClick={() => onSelectTracker(t.id)}
@@ -306,7 +320,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </p>
               <p
                 className="mt-1.5 text-2xl font-bold tabular-nums"
-                style={{ color: isAvoidance && metrics.relapseCount > 0 ? '#DC2626' : theme.textPrimary }}
+                style={{ color: isAvoidance && metrics.relapseCount > 0 ? errorSafe : theme.textPrimary }}
               >
                 {isAvoidance ? metrics.relapseCount : metrics.totalCount}
               </p>
@@ -354,7 +368,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   {monthConsistency.pct}%
                 </span>
               </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full glass-subtle">
+              <div
+                role="progressbar"
+                aria-valuenow={monthConsistency.pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={isAvoidance ? 'This month clean rate' : 'This month consistency'}
+                className="h-2.5 w-full overflow-hidden rounded-full glass-subtle"
+              >
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${monthConsistency.pct}%` }}
@@ -371,8 +392,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+            <div
+              className="flex items-center gap-1 rounded-xl p-1 glass-subtle"
+              role="group"
+              aria-label="Chart time range"
+            >
               <button
+                aria-pressed={rangeMode === 'year'}
                 onClick={() => setRangeMode('year')}
                 className="relative min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
                 style={{
@@ -389,6 +415,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <span className="relative z-10">This Year</span>
               </button>
               <button
+                aria-pressed={rangeMode === 'all'}
                 onClick={() => setRangeMode('all')}
                 className="relative min-h-[32px] rounded-lg px-3 py-1 text-xs font-semibold"
                 style={{
@@ -417,10 +444,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </h2>
                 <TrendingUp
                   className="h-4 w-4"
-                  style={{ color: isAvoidance ? '#DC2626' : habitAccentSafe }}
+                  style={{ color: isAvoidance ? errorSafe : habitAccentSafe }}
                 />
               </div>
-              <div className="flex h-44 items-end gap-1.5 pt-2">
+              <div
+                role="img"
+                aria-label={`${isAvoidance ? 'Monthly relapses' : 'Monthly trend'} chart for ${current.title}`}
+                className="flex h-44 items-end gap-1.5 pt-2"
+              >
                 {monthlyData.months.map((m, idx) => {
                   const hPct = Math.max(6, Math.round((m.count / monthlyData.max) * 100));
                   const barTint = isAvoidance ? '#DC2626' : habitAccent;
@@ -480,10 +511,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </h2>
                 <Flame
                   className="h-4 w-4"
-                  style={{ color: isAvoidance ? '#DC2626' : habitAccentSafe }}
+                  style={{ color: isAvoidance ? errorSafe : habitAccentSafe }}
                 />
               </div>
-              <div className="flex h-44 items-end gap-2.5 pt-2">
+              <div
+                role="img"
+                aria-label={`${isAvoidance ? 'Relapse day-of-week' : 'Day-of-week rhythm'} chart for ${current.title}`}
+                className="flex h-44 items-end gap-2.5 pt-2"
+              >
                 {dowData.labels.map((lbl, idx) => {
                   const val = dowData.counts[idx];
                   const hPct = Math.max(6, Math.round((val / dowData.max) * 100));
@@ -627,6 +662,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {selectedHeatDay && (
               <motion.div
                 key={selectedHeatDay.date}
+                role="status"
+                aria-live="polite"
                 initial={{ scale: 0.9, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 className="rounded-xl px-3 py-1.5 text-xs font-semibold tabular-nums glass-elevated"
@@ -699,6 +736,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                               status: statusText,
                             })
                           }
+                          aria-label={`${cell.date}: ${statusText}`}
                           title={`${cell.date}: ${statusText}`}
                           className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px]"
                           style={{ backgroundColor: cellBg }}

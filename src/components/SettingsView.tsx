@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import {
   Archive,
   Bell,
+  BookOpen,
   Clock,
   Cloud,
   Crown,
@@ -55,6 +56,7 @@ interface SettingsViewProps {
   onOpenBackupModal: () => void;
   onOpenSyncModal: () => void;
   onOpenSupporterModal: () => void;
+  onOpenOnboarding: () => void;
   onReloadDemo: () => void;
   onClearDemo: () => void;
   onRequestNotificationPermission: () => Promise<NotificationPermissionState>;
@@ -73,12 +75,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenBackupModal,
   onOpenSyncModal,
   onOpenSupporterModal,
+  onOpenOnboarding,
   onReloadDemo,
   onClearDemo,
   onRequestNotificationPermission,
 }) => {
   const { theme, accentSafe, onPrimary, isLockedPack, refreshRate } = useTheme();
-  const { isInstallable, isInstalled, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const currentFont =
     FONT_DEFINITIONS.find((f) => f.id === prefs.selected_font)?.name ??
@@ -89,6 +92,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     getNotificationPermissionStatus()
   );
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [showIOSInstallTip, setShowIOSInstallTip] = useState(false);
   const remindersPrefOn = prefs.reminders_enabled === 'true';
   const remindersActive = remindersPrefOn && notifPermission === 'granted';
   const rolloverHour = prefs.day_rollover_hour || '0';
@@ -262,6 +267,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
           <div
+            role="group"
+            aria-label="Calendar Cell Shape"
             className={`flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar ${
               isLockedPack ? 'pointer-events-none opacity-50' : ''
             }`}
@@ -271,6 +278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               return (
                 <button
                   key={opt.id}
+                  aria-pressed={active}
                   disabled={isLockedPack}
                   onClick={() =>
                     onUpdatePref('calendar_cell_shape', opt.id as CellShape)
@@ -302,6 +310,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
           <div
+            role="group"
+            aria-label="Checkmark Style"
             className={`flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar ${
               isLockedPack ? 'pointer-events-none opacity-50' : ''
             }`}
@@ -311,6 +321,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               return (
                 <button
                   key={opt.id}
+                  aria-pressed={active}
                   disabled={isLockedPack}
                   onClick={() =>
                     onUpdatePref('checkmark_style', opt.id as CheckmarkStyle)
@@ -339,7 +350,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Actual Glass uses zero-blur bevel refraction; Auto uses Actual Glass on Aizen&apos;s touch
               </p>
             </div>
-            <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+            <div
+              className="flex items-center gap-1 rounded-xl p-1 glass-subtle"
+              role="group"
+              aria-label="Glass Surface Engine"
+            >
               {(
                 [
                   { id: 'auto', label: 'Auto' },
@@ -352,6 +367,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 return (
                   <button
                     key={opt.id}
+                    aria-pressed={active}
                     onClick={() => onUpdatePref('glass_render_mode', opt.id)}
                     className="relative min-h-[34px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors"
                     style={{
@@ -384,12 +400,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Tunes canvas shaders and spring physics cadence across all views
               </p>
             </div>
-            <div className="flex items-center gap-1 rounded-xl p-1 glass-subtle">
+            <div
+              className="flex items-center gap-1 rounded-xl p-1 glass-subtle"
+              role="group"
+              aria-label="Motion Frame Rate"
+            >
               {(['60', '100', '120'] as AnimationRefreshRate[]).map((hz) => {
                 const active = refreshRate === hz;
                 return (
                   <button
                     key={hz}
+                    aria-pressed={active}
                     onClick={() => onUpdatePref('animation_refresh_rate', hz)}
                     className="relative min-h-[34px] shrink-0 rounded-lg px-3 py-1 text-xs font-bold tabular-nums whitespace-nowrap transition-colors"
                     style={{
@@ -575,7 +596,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
           {reminderNotice && (
-            <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+            <p
+              role="status"
+              className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-700 dark:text-amber-400"
+            >
               {reminderNotice}
             </p>
           )}
@@ -625,7 +649,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   syncStatus?.state === 'error' ||
                   syncStatus?.state === 'conflict' ||
                   syncStatus?.state === 'account_mismatch'
-                    ? '#ef4444'
+                    ? theme.isDark
+                      ? '#F87171'
+                      : '#B91C1C'
                     : accentSafe,
               }}
             >
@@ -675,6 +701,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
+            onClick={onOpenOnboarding}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold glass-subtle"
+            style={{ color: accentSafe }}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Quick Start &amp; Recovery Guide</span>
+          </button>
+
+          <button
             onClick={onReloadDemo}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold glass-subtle"
             style={{ color: theme.textPrimary }}
@@ -683,26 +718,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>Reload Sample Morning Walk</span>
           </button>
 
-          {hasDemoHabit && (
+          {hasDemoHabit && !confirmClearDemo && (
             <button
-              onClick={onClearDemo}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
+              onClick={() => setConfirmClearDemo(true)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-700 dark:text-red-400 glass-subtle"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>Clear Demo Habit</span>
             </button>
           )}
 
-          {!isInstalled && isInstallable && (
+          {!isInstalled && (isInstallable || isIOS) && (
             <button
-              onClick={() => void install()}
+              onClick={() =>
+                isInstallable ? void install() : setShowIOSInstallTip((v) => !v)
+              }
               className="theme-cta inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Install Etcha PWA</span>
+              <span>{isInstallable ? 'Install Etcha PWA' : 'iOS Install Guide'}</span>
             </button>
           )}
         </div>
+
+        {hasDemoHabit && confirmClearDemo && (
+          <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs leading-relaxed" style={{ color: theme.textPrimary }}>
+              Remove the sample <strong>Morning Walk</strong> habit and its 45 demo logs? Your own habits stay untouched.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearDemo(false)}
+                className="min-h-[34px] rounded-xl px-3 text-xs font-semibold glass-subtle"
+                style={{ color: theme.textPrimary }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmClearDemo(false);
+                  onClearDemo();
+                }}
+                className="min-h-[34px] rounded-xl bg-red-600 px-3.5 text-xs font-bold text-white"
+              >
+                Confirm Clear Demo
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showIOSInstallTip && isIOS && !isInstalled && (
+          <div className="rounded-2xl p-3.5 text-xs leading-relaxed glass-subtle" style={{ color: theme.textSecondary }}>
+            To install Etcha on iPhone or iPad, tap <strong>Share</strong> in Safari and choose{' '}
+            <strong>Add to Home Screen</strong>.
+          </div>
+        )}
+
+        <p className="text-[11px] leading-relaxed pt-1" style={{ color: theme.textSecondary }}>
+          Your routines live locally in this browser&apos;s IndexedDB. Export an Etcha JSON backup or connect Cross-Device Sync before clearing browser site data.
+        </p>
       </section>
       </div>
       </div>

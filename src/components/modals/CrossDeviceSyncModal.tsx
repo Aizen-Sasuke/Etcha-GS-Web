@@ -45,6 +45,7 @@ import {
   GeneratedSyncQrData,
   generateSyncQrCode,
 } from '../../utils/syncLink';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface CrossDeviceSyncModalProps {
   initialPreview?: ParsedBackupPreview | null;
@@ -81,6 +82,8 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, true);
   const [tab, setTab] = useState<SyncTab>(initialPreview ? 'qr' : 'drive');
 
   // Shared import preview state
@@ -500,6 +503,11 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cross-device-sync-title"
+        tabIndex={-1}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -509,7 +517,11 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
           <div>
-            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h2
+              id="cross-device-sync-title"
+              className="text-lg font-bold"
+              style={{ color: theme.textPrimary }}
+            >
               Cross-Device Sync &amp; Cloud
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>

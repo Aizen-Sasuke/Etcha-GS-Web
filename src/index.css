@@ -1052,8 +1052,24 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ambient-drift-active {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  .ambient-drift-active,
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce {
     animation: none !important;
+  }
+
+  .glass-card,
+  .glass-elevated,
+  .theme-cta,
+  .theme-chip,
+  .theme-input,
+  .gsi-material-button {
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -1066,11 +1082,41 @@ body {
   scrollbar-width: none;
 }
 
+/* Skip to main content link for keyboard navigation */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 100;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background-color: var(--primary);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.skip-link:focus {
+  top: 16px;
+}
+
 /* Touch & Focus Ring */
 button:focus-visible,
+a:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--accent-safe);
   outline-offset: 2px;
 }
+
+/* Keep focus ring inside clip-path bounds on Aizen's Touch faceted controls */
+[data-aizen-style] :is(.theme-cta, .theme-chip, .theme-input):focus-visible {
+  outline-offset: -3px;
+}
+

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
@@ -39,6 +39,7 @@ import {
   rgba,
 } from '../../theme/contrast';
 import { ScopedThemePreview } from './ScopedThemePreview';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface ThemeStudioModalProps {
   prefs: PreferencesMap;
@@ -320,6 +321,8 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe, refreshRate } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, true);
   const [activeCat, setActiveCat] = useState<StudioTabId>('all');
   const [query, setQuery] = useState('');
   const [previewThemeId, setPreviewThemeId] = useState<string>(prefs.selected_theme);
@@ -480,6 +483,11 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
       onClick={onClose}
     >
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="theme-studio-title"
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.95, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 12 }}
@@ -492,7 +500,11 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
           <div>
-            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h2
+              id="theme-studio-title"
+              className="text-lg font-bold"
+              style={{ color: theme.textPrimary }}
+            >
               Theme Studio
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -503,6 +515,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
             {/* 60Hz / 100Hz / 120Hz Cadence Toggle */}
             <div
               className="flex items-center gap-0.5 rounded-xl p-1 glass-subtle"
+              role="group"
               aria-label="Animation Refresh Rate"
             >
               {(['60', '100', '120'] as AnimationRefreshRate[]).map((hz) => {
@@ -510,6 +523,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                 return (
                   <button
                     key={hz}
+                    aria-pressed={active}
                     onClick={() => onUpdateRefreshRate(hz)}
                     className="relative min-h-[30px] shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold tabular-nums whitespace-nowrap transition-colors"
                     style={{
@@ -530,7 +544,11 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
             </div>
 
             {/* Global Glass Mode Switch */}
-            <div className="flex items-center gap-0.5 rounded-xl p-1 glass-subtle">
+            <div
+              className="flex items-center gap-0.5 rounded-xl p-1 glass-subtle"
+              role="group"
+              aria-label="Glass Render Mode"
+            >
               {(
                 [
                   { id: 'auto', label: 'Auto' },
@@ -542,6 +560,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                 return (
                   <button
                     key={opt.id}
+                    aria-pressed={active}
                     onClick={() => onUpdateGlassMode(opt.id)}
                     className="relative min-h-[30px] shrink-0 rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors"
                     style={{
@@ -606,6 +625,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
+                    aria-label="Search themes"
                     placeholder="Search themes (FrostXGlass, Melt, Rain, Mercury, Prism)..."
                     className="theme-input min-h-[38px] w-full rounded-2xl pl-10 pr-4 text-sm"
                     style={{ color: theme.textPrimary }}
@@ -614,6 +634,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
 
                 <motion.button
                   whileTap={{ scale: 0.95 }}
+                  aria-pressed={isReorderingTabs}
                   onClick={() => setIsReorderingTabs((v) => !v)}
                   className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap glass-subtle"
                   style={{
@@ -676,6 +697,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                       )}
 
                       <button
+                        aria-pressed={active}
                         onClick={() => {
                           setActiveCat(id);
                           if (id === 'custom') setPreviewThemeId('custom');
@@ -736,6 +758,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                               setCustomPrimary(e.target.value);
                               setPreviewThemeId('custom');
                             }}
+                            aria-label="Custom primary accent hex color"
                             className="theme-input w-28 rounded-xl px-2.5 py-1.5 text-sm font-mono"
                             style={{ color: theme.textPrimary }}
                           />
@@ -766,6 +789,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                               setCustomBg(e.target.value);
                               setPreviewThemeId('custom');
                             }}
+                            aria-label="Custom canvas background hex color"
                             className="theme-input w-28 rounded-xl px-2.5 py-1.5 text-sm font-mono"
                             style={{ color: theme.textPrimary }}
                           />
@@ -788,6 +812,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                           onChange={(e) =>
                             handleSliderChange(Number(e.target.value), activeHsl.l)
                           }
+                          aria-label={`Hue for ${editingTarget === 'primary' ? 'accent' : 'background'}`}
                           className="mt-2 w-full accent-current"
                           style={{ color: theme.primary }}
                         />
@@ -806,6 +831,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                           onChange={(e) =>
                             handleSliderChange(activeHsl.h, Number(e.target.value))
                           }
+                          aria-label={`Brightness for ${editingTarget === 'primary' ? 'accent' : 'background'}`}
                           className="mt-2 w-full accent-current"
                           style={{ color: theme.primary }}
                         />
@@ -1018,6 +1044,7 @@ export const ThemeStudioModal: React.FC<ThemeStudioModalProps> = ({
                                     type="button"
                                     onClick={() => onToggleFavorite(t.id)}
                                     aria-label={`Favorite ${t.name}`}
+                                    aria-pressed={isFav}
                                     className="flex h-7 w-7 items-center justify-center rounded-lg"
                                   >
                                     <Star

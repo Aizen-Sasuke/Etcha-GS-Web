@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { CheckCircle2, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import { FocusSessionState, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { formatFocusDisplay } from '../../utils/focusTimer';
 import { playFocusChime, triggerNotification } from '../../utils/celebrations';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface FocusTimerSheetProps {
   trackers: Tracker[];
@@ -28,6 +29,8 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isLogging, setIsLogging] = useState(false);
   const [logError, setLogError] = useState<string | null>(null);
@@ -157,13 +160,18 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="focus-timer-title"
+        tabIndex={-1}
         className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:pb-5 glass-modal space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h2 id="focus-timer-title" className="text-lg font-bold" style={{ color: theme.textPrimary }}>
               Focus Timer
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -174,6 +182,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
             <button
               onClick={() => setSoundEnabled((s) => !s)}
               aria-label="Toggle chime"
+              aria-pressed={soundEnabled}
               className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
               style={{ color: theme.textPrimary }}
             >
@@ -226,6 +235,8 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
             return (
               <button
                 key={m.id}
+                type="button"
+                aria-pressed={active}
                 onClick={() => switchMode(m.id)}
                 className="min-h-[36px] rounded-xl text-xs font-semibold"
                 style={{
@@ -294,6 +305,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
             </div>
             <input
               type="range"
+              aria-label="Countdown duration in minutes"
               min={5}
               max={180}
               step={5}
@@ -308,7 +320,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
         {logError && (
           <div
             role="alert"
-            className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+            className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-400"
           >
             {logError}
           </div>

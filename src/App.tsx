@@ -17,6 +17,7 @@ import {
   DEFAULT_PREFERENCES,
   UndoMutationRecord,
   applyBackupImport,
+  applyOnboardingSelection,
   clearDemoData,
   completeFocusSessionAtomically,
   createCheckInUndoCoordinator,
@@ -82,6 +83,11 @@ import {
   pruneFiredReminderKeys,
 } from './utils/reminders';
 import { decodeSyncInput, SYNC_HASH_PREFIX } from './utils/syncLink';
+import { OnboardingModal } from './components/modals/OnboardingModal';
+import {
+  OnboardingSelection,
+  shouldShowFirstRunOnboarding,
+} from './utils/onboarding';
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -121,6 +127,7 @@ export default function App() {
   const [showArchivedModal, setShowArchivedModal] = useState(false);
   const [showVacationModal, setShowVacationModal] = useState(false);
   const [showPastLogModal, setShowPastLogModal] = useState(false);
+  const [showOnboardingReview, setShowOnboardingReview] = useState(false);
 
   // Focus Session State
   const [focusSession, setFocusSession] = useState<FocusSessionState>(() =>
@@ -140,23 +147,26 @@ export default function App() {
     setDbError(message);
   }, []);
 
-  const reloadFromDb = useCallback(async () => {
-    const data = await initializeDatabase();
-    setTrackers(data.trackers);
-    setEntries(data.entries);
-    setPrefs(data.preferences);
-    prefsRef.current = data.preferences;
-    trackersRef.current = data.trackers;
-    setSnapshots(data.snapshots);
-    return data;
-  }, []);
+  const reloadFromDb = useCallback(
+    async (options?: { seedOnEmpty?: boolean }) => {
+      const data = await initializeDatabase(options);
+      setTrackers(data.trackers);
+      setEntries(data.entries);
+      setPrefs(data.preferences);
+      prefsRef.current = data.preferences;
+      trackersRef.current = data.trackers;
+      setSnapshots(data.snapshots);
+      return data;
+    },
+    []
+  );
 
   useEffect(() => {
     void testFirestoreConnection();
-    setCloudSyncDataAppliedListener(() => reloadFromDb());
+    setCloudSyncDataAppliedListener(() => reloadFromDb({ seedOnEmpty: false }));
     const unsubSync = cloudSyncManager.subscribe(setSyncStatus);
 
-    void reloadFromDb()
+    void reloadFromDb({ seedOnEmpty: false })
       .then(async (data) => {
         const fallbackTrackerId =
           data.preferences.selected_tracker_id ||
@@ -673,6 +683,7 @@ export default function App() {
       else if (habitEditorTarget !== undefined) setHabitEditorTarget(undefined);
       else if (showTypographyStudio) setShowTypographyStudio(false);
       else if (showThemeStudio) setShowThemeStudio(false);
+      else if (showOnboardingReview) setShowOnboardingReview(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -683,6 +694,7 @@ export default function App() {
     showArchivedModal,
     showBackupModal,
     showFocusTimer,
+    showOnboardingReview,
     showPastLogModal,
     showSupporterVault,
     showSyncModal,
@@ -798,11 +810,40 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#EBE4D3] text-[#131311]">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#EBE4D3] text-[#131311]"
+      >
+        <div
+          className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#C32021] text-xl font-bold text-white shadow-sm"
+          aria-hidden="true"
+        >
+          E
+        </div>
         <div className="text-sm font-semibold">Loading Etcha...</div>
       </div>
     );
   }
+
+  const showFirstRunOnboarding =
+    !showBackupModal &&
+    !showSyncModal &&
+    shouldShowFirstRunOnboarding(
+      prefs,
+      trackers.length,
+      Boolean(incomingSyncPreview)
+    );
+
+  const handleCompleteOnboarding = async (selection: OnboardingSelection) => {
+    await applyOnboardingSelection(selection);
+    await reloadFromDb({ seedOnEmpty: false });
+    setShowOnboardingReview(false);
+    setDbError(null);
+    if (selection.createFirstHabitAfter) {
+      setHabitEditorTarget(null);
+    }
+  };
 
   return (
     <ThemeProvider
@@ -850,7 +891,7 @@ export default function App() {
         {dbError && (
           <div
             role="alert"
-            className="mx-auto mb-4 flex max-w-6xl items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/15 px-4 py-3 text-xs font-semibold text-red-500"
+            className="mx-auto mb-4 flex max-w-6xl items-center justify-between gap-3 rounded-2xl border border-red-600/40 bg-red-500/15 px-4 py-3 text-xs font-semibold text-red-700 dark:text-red-400"
           >
             <span>Database error: {dbError}</span>
             <button
@@ -888,7 +929,7 @@ export default function App() {
             }
             onClearDemo={() => {
               void clearDemoData()
-                .then(() => reloadFromDb())
+                .then(() => reloadFromDb({ seedOnEmpty: false }))
                 .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
             }}
             onDismissDemoBanner={() =>
@@ -959,14 +1000,15 @@ export default function App() {
             onOpenBackupModal={() => setShowBackupModal(true)}
             onOpenSyncModal={() => setShowSyncModal(true)}
             onOpenSupporterModal={() => setShowSupporterVault(true)}
+            onOpenOnboarding={() => setShowOnboardingReview(true)}
             onReloadDemo={() => {
               void reloadDemoHabit()
-                .then(() => reloadFromDb())
+                .then(() => reloadFromDb({ seedOnEmpty: false }))
                 .catch((err) => reportDbError(err, 'Unable to reload demo habit.'));
             }}
             onClearDemo={() => {
               void clearDemoData()
-                .then(() => reloadFromDb())
+                .then(() => reloadFromDb({ seedOnEmpty: false }))
                 .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
             }}
             onRequestNotificationPermission={() =>
@@ -1262,6 +1304,23 @@ export default function App() {
           defaultTrackerId={selectedTracker?.id ?? ''}
           onSaveLog={(tid, ds, count, notes) => upsertEntry(tid, ds, count, notes)}
           onClose={() => setShowPastLogModal(false)}
+        />
+      )}
+
+      {(showFirstRunOnboarding || showOnboardingReview) && (
+        <OnboardingModal
+          isReviewMode={!showFirstRunOnboarding && showOnboardingReview}
+          existingTrackerIds={trackers.map((t) => t.id)}
+          onComplete={handleCompleteOnboarding}
+          onOpenBackupImport={() => {
+            setShowOnboardingReview(false);
+            setShowBackupModal(true);
+          }}
+          onDismissReview={
+            showOnboardingReview && !showFirstRunOnboarding
+              ? () => setShowOnboardingReview(false)
+              : undefined
+          }
         />
       )}
     </ThemeProvider>

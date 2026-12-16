@@ -22,6 +22,10 @@ import {
   normalizeFrequencyType,
   parseMoodFromNotes,
 } from '../utils/habits';
+import {
+  filterSafeStarterInsertions,
+  OnboardingSelection,
+} from '../utils/onboarding';
 
 export const DEFAULT_PREFERENCES: PreferencesMap = {
   selected_tracker_id: 'sample_mindful',
@@ -466,12 +470,15 @@ export function buildSampleMindfulEntries(today: string): HabitEntry[] {
   return entries;
 }
 
-export async function initializeDatabase(): Promise<{
+export async function initializeDatabase(options?: {
+  seedOnEmpty?: boolean;
+}): Promise<{
   trackers: Tracker[];
   entries: HabitEntry[];
   preferences: PreferencesMap;
   snapshots: LocalSnapshot[];
 }> {
+  const seedOnEmpty = options?.seedOnEmpty ?? true;
   const existingTrackers = await db.trackers.orderBy('sortOrder').toArray();
   const prefRows = await db.preferences.toArray();
   const userPrefRows = prefRows.filter((row) => !row.key.startsWith('__sync_'));
@@ -483,6 +490,25 @@ export async function initializeDatabase(): Promise<{
   }
 
   if (existingTrackers.length === 0 && userPrefRows.length === 0) {
+    if (!seedOnEmpty) {
+      const cleanInitialPrefs: PreferencesMap = {
+        ...DEFAULT_PREFERENCES,
+        selected_tracker_id: '',
+        demo_banner_dismissed: 'true',
+        has_seen_onboarding: 'false',
+      };
+      await db.transaction('rw', db.preferences, async () => {
+        await getOrCreateDeviceIdInsideTx();
+        const rows = Object.entries(cleanInitialPrefs).map(([key, value]) => ({
+          key,
+          value,
+        }));
+        await db.preferences.bulkPut(rows);
+      });
+      const snapshots = await db.snapshots.orderBy('createdAt').reverse().toArray();
+      return { trackers: [], entries: [], preferences: cleanInitialPrefs, snapshots };
+    }
+
     const today = getEffectiveTodayDate(0);
     const now = Date.now();
     const starters = buildStarterTrackers().map((t) => ({
@@ -514,6 +540,126 @@ export async function initializeDatabase(): Promise<{
   const entries = await db.entries.toArray();
   const snapshots = await db.snapshots.orderBy('createdAt').reverse().toArray();
   return { trackers: existingTrackers, entries, preferences: prefs, snapshots };
+}
+
+export async function applyOnboardingSelection(
+  selection: OnboardingSelection
+): Promise<void> {
+  const today = getEffectiveTodayDate(0);
+  const now = Date.now();
+  const allStarters = buildStarterTrackers();
+
+  try {
+    await db.transaction(
+      'rw',
+      db.trackers,
+      db.entries,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        const existingTrackers = await db.trackers.orderBy('sortOrder').toArray();
+        const currentSelected = (await db.preferences.get('selected_tracker_id'))?.value || '';
+
+        if (selection.mode === 'sample') {
+          const sampleTemplate = allStarters.find((t) => t.id === 'sample_mindful')!;
+          const existingSample = existingTrackers.find((t) => t.id === 'sample_mindful');
+          const sampleTracker: Tracker = {
+            ...sampleTemplate,
+            sortOrder:
+              existingSample?.sortOrder ??
+              existingTrackers.reduce((max, t) => Math.max(max, t.sortOrder), -1) + 1,
+            createdDate: addDays(today, -45),
+            updatedAt: now,
+            deviceId,
+          };
+          const sampleEntries = buildSampleMindfulEntries(today).map((e) => ({
+            ...e,
+            updatedAt: now,
+            deviceId,
+          }));
+
+          await db.entries.where('trackerId').equals('sample_mindful').delete();
+          await db.trackers.put(sampleTracker);
+          await db.entries.bulkAdd(sampleEntries);
+          await enqueueSyncMutationInsideTx('tracker', sampleTracker.id, 'upsert', now, deviceId);
+          for (const e of sampleEntries) {
+            await enqueueSyncMutationInsideTx(
+              'entry',
+              `${e.trackerId}__${e.dateString}`,
+              'upsert',
+              now,
+              deviceId
+            );
+          }
+
+          const nextSelected = currentSelected || 'sample_mindful';
+          await db.preferences.bulkPut([
+            { key: 'has_seen_onboarding', value: 'true' },
+            { key: 'demo_banner_dismissed', value: 'false' },
+            { key: 'selected_tracker_id', value: nextSelected },
+          ]);
+          await enqueueSyncMutationInsideTx('preference', 'demo_banner_dismissed', 'upsert', now, deviceId);
+          await enqueueSyncMutationInsideTx('preference', 'selected_tracker_id', 'upsert', now, deviceId);
+          return;
+        }
+
+        if (selection.mode === 'starters') {
+          const cleanTemplates = allStarters.map((t) =>
+            t.id === 'sample_mindful' ? { ...t, id: 'starter_walk' } : t
+          );
+          const requestedIds =
+            selection.starterIds && selection.starterIds.length > 0
+              ? selection.starterIds
+              : ['starter_walk', 'water', 'reading'];
+          const toInsert = filterSafeStarterInsertions(
+            cleanTemplates,
+            requestedIds,
+            existingTrackers,
+            today,
+            now,
+            deviceId
+          );
+          if (toInsert.length > 0) {
+            await db.trackers.bulkPut(toInsert);
+            for (const t of toInsert) {
+              await enqueueSyncMutationInsideTx('tracker', t.id, 'upsert', now, deviceId);
+            }
+          }
+          const nextSelected =
+            currentSelected && existingTrackers.some((t) => t.id === currentSelected)
+              ? currentSelected
+              : toInsert[0]?.id ?? existingTrackers[0]?.id ?? '';
+
+          await db.preferences.bulkPut([
+            { key: 'has_seen_onboarding', value: 'true' },
+            { key: 'demo_banner_dismissed', value: 'true' },
+            { key: 'selected_tracker_id', value: nextSelected },
+          ]);
+          await enqueueSyncMutationInsideTx('preference', 'demo_banner_dismissed', 'upsert', now, deviceId);
+          await enqueueSyncMutationInsideTx('preference', 'selected_tracker_id', 'upsert', now, deviceId);
+          return;
+        }
+
+        // Clean Start: preserve any existing trackers untouched; zero demo seeding
+        const nextSelected =
+          currentSelected && existingTrackers.some((t) => t.id === currentSelected)
+            ? currentSelected
+            : existingTrackers.find((t) => !t.isArchived)?.id ?? existingTrackers[0]?.id ?? '';
+        await db.preferences.bulkPut([
+          { key: 'has_seen_onboarding', value: 'true' },
+          { key: 'demo_banner_dismissed', value: 'true' },
+          { key: 'selected_tracker_id', value: nextSelected },
+        ]);
+        await enqueueSyncMutationInsideTx('preference', 'demo_banner_dismissed', 'upsert', now, deviceId);
+        await enqueueSyncMutationInsideTx('preference', 'selected_tracker_id', 'upsert', now, deviceId);
+      }
+    );
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to complete setup.');
+  }
+  notifyLocalMutation();
 }
 
 export async function setPreference<K extends keyof PreferencesMap>(
@@ -2174,6 +2320,7 @@ export async function applyBackupImport(
         const mergedPrefs: Record<string, string> = {
           ...DEFAULT_PREFERENCES,
           ...payload.preferences,
+          has_seen_onboarding: 'true',
         };
         delete mergedPrefs.active_focus_session_json;
         if (
@@ -2284,9 +2431,12 @@ export async function applyBackupImport(
             k !== 'active_focus_session_json' &&
             !k.startsWith('__sync_')
         );
+        await db.preferences.put({ key: 'has_seen_onboarding', value: 'true' });
         if (prefKeysToMerge.length > 0) {
           await db.preferences.bulkPut(
-            prefKeysToMerge.map(([key, value]) => ({ key, value }))
+            prefKeysToMerge
+              .filter(([k]) => k !== 'has_seen_onboarding')
+              .map(([key, value]) => ({ key, value }))
           );
           for (const [k] of prefKeysToMerge) {
             if (SYNCABLE_PREFERENCE_KEYS.has(k)) {

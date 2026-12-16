@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Crown, ShieldCheck, Snowflake, Sparkles, X } from 'lucide-react';
 import { PreferencesMap } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { getEffectiveTodayDate, isFrozenOnDate } from '../../utils/habits';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface SupporterVaultModalProps {
   prefs: PreferencesMap;
@@ -53,6 +54,8 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, true);
   const isSupporter = prefs.is_supporter === 'true';
   const badgeOn = prefs.supporter_badge_enabled !== 'false';
   const vaultFreezes = parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
@@ -66,6 +69,11 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="supporter-vault-title"
+        tabIndex={-1}
         className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -76,7 +84,11 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Crown className="h-5 w-5" style={{ color: accentSafe }} />
             <div>
-              <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+              <h2
+                id="supporter-vault-title"
+                className="text-lg font-bold"
+                style={{ color: theme.textPrimary }}
+              >
                 Supporter & Freeze Vault
               </h2>
               <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -113,7 +125,7 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
                 disabled={vaultFreezes <= 0 || todayFrozen}
                 onClick={onFreezeToday}
                 className="min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-45"
-                style={{ backgroundColor: '#0284C7', color: '#FFFFFF' }}
+                style={{ backgroundColor: '#0369A1', color: '#FFFFFF' }}
               >
                 {todayFrozen ? 'Today Protected ✓' : 'Freeze Today'}
               </button>
@@ -149,6 +161,7 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
               </div>
               <button
                 onClick={onToggleBadge}
+                aria-pressed={badgeOn}
                 className="rounded-xl px-3.5 py-1.5 text-xs font-bold"
                 style={{
                   backgroundColor: badgeOn ? theme.primary : rgba(theme.border, 0.14),
@@ -173,6 +186,7 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
                 <button
                   key={tier.id}
                   onClick={() => onActivateSupporter(tier.id)}
+                  aria-pressed={active}
                   className="flex w-full items-center justify-between gap-3 rounded-2xl p-4 text-left transition-transform active:scale-[0.99]"
                   style={{
                     backgroundColor: active

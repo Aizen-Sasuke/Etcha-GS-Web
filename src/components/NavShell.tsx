@@ -1,21 +1,26 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
+  CheckCircle2,
   Clock,
   Cloud,
   Download,
   Home,
   Plus,
+  RefreshCw,
   Settings,
   Timer,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { MainTab, SyncStatusSnapshot } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { rgba } from '../theme/contrast';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { usePWAUpdate } from '../hooks/usePWAUpdate';
+import { useDialogFocus } from '../utils/a11y';
 
 interface NavShellProps {
   activeTab: MainTab;
@@ -52,7 +57,17 @@ export const NavShell: React.FC<NavShellProps> = ({
   const { theme, onPrimary, accentSafe } = useTheme();
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const {
+    needRefresh,
+    offlineReady,
+    isUpdating,
+    applyUpdate,
+    dismissNeedRefresh,
+    dismissOfflineReady,
+  } = usePWAUpdate();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const iosDialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(iosDialogRef, showIOSGuide);
 
   const syncLabel = !syncStatus
     ? 'Cloud Sync'
@@ -77,6 +92,10 @@ export const NavShell: React.FC<NavShellProps> = ({
 
   return (
     <div className="relative z-10 min-h-screen w-full">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       {/* Desktop Floating Left Navigation Rail (>= 768px) */}
       <aside
         aria-label="Primary Navigation"
@@ -86,6 +105,7 @@ export const NavShell: React.FC<NavShellProps> = ({
           {/* Brand */}
           <div className="flex items-center justify-center gap-3 px-1 lg:justify-start">
             <div
+              aria-hidden="true"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl font-bold text-lg shadow-sm"
               style={{
                 backgroundColor: theme.primary,
@@ -120,6 +140,8 @@ export const NavShell: React.FC<NavShellProps> = ({
                 <motion.button
                   key={item.id}
                   id={`rail_nav_${item.id}`}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={item.label}
                   whileHover={{ x: 2 }}
                   whileTap={{ scale: 0.96 }}
                   onClick={() => onSelectTab(item.id)}
@@ -167,8 +189,15 @@ export const NavShell: React.FC<NavShellProps> = ({
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.96 }}
             onClick={onOpenSync}
+            aria-label={syncLabel}
             className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium lg:justify-start glass-subtle"
-            style={{ color: syncNeedsAttention ? '#ef4444' : theme.textPrimary }}
+            style={{
+              color: syncNeedsAttention
+                ? theme.isDark
+                  ? '#F87171'
+                  : '#B91C1C'
+                : theme.textPrimary,
+            }}
             title="Cross-Device Sync"
           >
             <Cloud className="h-5 w-5 shrink-0" />
@@ -205,14 +234,20 @@ export const NavShell: React.FC<NavShellProps> = ({
       </aside>
 
       {/* Main Content Container */}
-      <main className="mx-auto min-h-screen w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-36 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-[268px] lg:pr-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto min-h-screen w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-36 md:pl-28 md:pr-6 md:pt-6 md:pb-10 lg:pl-[268px] lg:pr-8 focus:outline-none"
+      >
         {!isOnline && (
           <div
+            role="status"
+            aria-live="polite"
             className="mb-3 flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2 text-xs font-medium glass-subtle"
             style={{ color: theme.textPrimary }}
           >
             <div className="flex items-center gap-2">
-              <WifiOff className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
+              <WifiOff className="h-4 w-4 shrink-0" style={{ color: accentSafe }} aria-hidden="true" />
               <span>
                 Offline Mode — All habits and logs are saved locally
                 {syncStatus && syncStatus.pendingCount > 0
@@ -222,6 +257,64 @@ export const NavShell: React.FC<NavShellProps> = ({
             </div>
           </div>
         )}
+
+        {needRefresh && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 text-xs glass-elevated"
+            style={{ color: theme.textPrimary }}
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <RefreshCw className="h-4 w-4 shrink-0" style={{ color: accentSafe }} aria-hidden="true" />
+              <span>A new version of Etcha is ready. Reload when convenient so active edits or timers stay safe.</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isUpdating}
+                onClick={() => void applyUpdate()}
+                className="min-h-[34px] rounded-xl px-3 py-1 text-xs font-bold disabled:opacity-50"
+                style={{ backgroundColor: theme.primary, color: onPrimary }}
+              >
+                {isUpdating ? 'Updating...' : 'Reload safely'}
+              </button>
+              <button
+                type="button"
+                onClick={dismissNeedRefresh}
+                aria-label="Dismiss update notification"
+                className="flex h-8 w-8 items-center justify-center rounded-xl glass-subtle"
+                style={{ color: theme.textSecondary }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!needRefresh && offlineReady && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-3 flex items-center justify-between gap-2 rounded-2xl px-4 py-2 text-xs glass-subtle"
+            style={{ color: theme.textPrimary }}
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: accentSafe }} aria-hidden="true" />
+              <span>Etcha is cached for offline use on this device.</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissOfflineReady}
+              aria-label="Dismiss offline ready notification"
+              className="flex h-7 w-7 items-center justify-center rounded-lg glass-subtle"
+              style={{ color: theme.textSecondary }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -270,6 +363,7 @@ export const NavShell: React.FC<NavShellProps> = ({
               <motion.button
                 key={item.id}
                 id={`nav_${item.id}`}
+                aria-current={active ? 'page' : undefined}
                 whileTap={{ scale: 0.92 }}
                 onClick={() => onSelectTab(item.id)}
                 className="relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition-colors duration-150"
@@ -301,10 +395,19 @@ export const NavShell: React.FC<NavShellProps> = ({
           onClick={() => setShowIOSGuide(false)}
         >
           <div
+            ref={iosDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ios-install-title"
+            tabIndex={-1}
             className="w-full max-w-sm rounded-3xl p-6 glass-modal"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h3
+              id="ios-install-title"
+              className="text-lg font-bold"
+              style={{ color: theme.textPrimary }}
+            >
               Install Etcha on iPhone / iPad
             </h3>
             <p className="mt-2 text-sm leading-relaxed" style={{ color: theme.textSecondary }}>

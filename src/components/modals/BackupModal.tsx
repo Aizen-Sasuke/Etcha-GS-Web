@@ -25,6 +25,7 @@ import {
   buildCsvExport,
   parseBackupJson,
 } from '../../db/database';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface BackupModalProps {
   trackers: Tracker[];
@@ -55,7 +56,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  useDialogFocus(dialogRef, true);
   const [snapshotName, setSnapshotName] = useState('');
   const [importPreview, setImportPreview] = useState<ParsedBackupPreview | null>(
     null
@@ -183,6 +186,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="backup-modal-title"
+        tabIndex={-1}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -191,7 +199,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
           <div>
-            <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+            <h2
+              id="backup-modal-title"
+              className="text-lg font-bold"
+              style={{ color: theme.textPrimary }}
+            >
               Snapshots & Backups
             </h2>
             <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -211,6 +223,8 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {statusMessage && (
             <div
+              role="status"
+              aria-live="polite"
               className="rounded-2xl px-4 py-2.5 text-xs font-semibold glass-elevated"
               style={{ color: accentSafe }}
             >
@@ -221,7 +235,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
           {importError && (
             <div
               role="alert"
-              className="rounded-2xl bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-500"
+              className="rounded-2xl bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-700 dark:text-red-400"
             >
               {importError}
             </div>
@@ -267,12 +281,12 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                 </div>
               </div>
               {importPreview.entryCount === 0 && (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
+                <p className="text-xs text-amber-700 dark:text-amber-400">
                   Note: This backup file itself contains 0 habit log entries (only settings/habits).
                 </p>
               )}
               {importPreview.warnings && importPreview.warnings.length > 0 && (
-                <div className="rounded-xl bg-amber-500/12 p-3 text-xs text-amber-600 dark:text-amber-400 space-y-1">
+                <div className="rounded-xl bg-amber-500/12 p-3 text-xs text-amber-700 dark:text-amber-400 space-y-1">
                   <div className="flex items-center gap-1.5 font-bold">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>Validation Notes</span>
@@ -296,7 +310,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   <button
                     onClick={() => setConfirmReplaceImport(true)}
                     disabled={isBusy}
-                    className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold glass-subtle text-red-500"
+                    className="min-h-[40px] flex-1 rounded-xl px-4 py-2 text-xs font-bold glass-subtle text-red-700 dark:text-red-400"
                   >
                     Replace All Data...
                   </button>
@@ -304,7 +318,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               ) : (
                 <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 space-y-2.5">
                   <div className="flex items-start gap-2">
-                    <ShieldAlert className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-red-700 dark:text-red-400 mt-0.5" />
                     <p className="text-xs leading-relaxed" style={{ color: theme.textPrimary }}>
                       Replacing will remove any local habits or logs not present in this file. An automatic local restore point will be saved first so you can undo if needed.
                     </p>
@@ -438,6 +452,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                 type="text"
                 value={snapshotName}
                 onChange={(e) => setSnapshotName(e.target.value)}
+                aria-label="Snapshot label"
                 placeholder="Snapshot label (optional)..."
                 className="h-10 flex-1 rounded-xl px-3.5 text-sm glass-subtle"
                 style={{ color: theme.textPrimary }}
@@ -515,6 +530,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                       <button
                         onClick={() => setConfirmRestoreSnap(snap)}
                         disabled={isBusy}
+                        aria-label={`Restore snapshot ${snap.name}`}
                         title="Restore"
                         className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated"
                         style={{ color: accentSafe }}
@@ -529,6 +545,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                             'application/json'
                           )
                         }
+                        aria-label={`Download ${snap.name} JSON`}
                         title="Download JSON"
                         className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated"
                         style={{ color: theme.textPrimary }}
@@ -549,8 +566,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                             }
                           }}
                           disabled={isBusy}
+                          aria-label={`Delete snapshot ${snap.name}`}
                           title="Delete snapshot"
-                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated text-red-500"
+                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-elevated text-red-700 dark:text-red-400"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

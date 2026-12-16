@@ -1,10 +1,10 @@
 import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
+import {initPWAUpdateRegistration} from './hooks/usePWAUpdate.ts';
 import './index.css';
 
-registerSW({immediate: true});
+initPWAUpdateRegistration();
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

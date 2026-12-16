@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Archive, Trash2, X } from 'lucide-react';
 import {
   FrequencyType,
@@ -19,6 +19,7 @@ import {
   requestNotificationPermissionSafe,
 } from '../../utils/celebrations';
 import { isValidReminderTime } from '../../utils/reminders';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface HabitEditorModalProps {
   tracker: Tracker | null; // null = create new
@@ -54,6 +55,8 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary } = useTheme();
+  const dialogRef = useRef<HTMLFormElement | null>(null);
+  useDialogFocus(dialogRef, true);
   const isNew = !tracker;
   const effectiveToday = todayStr || getEffectiveTodayDate(0);
 
@@ -213,6 +216,11 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
       onClick={onClose}
     >
       <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="habit-editor-title"
+        tabIndex={-1}
         onSubmit={handleSubmit}
         className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
@@ -221,13 +229,13 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
-          <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+          <h2 id="habit-editor-title" className="text-lg font-bold" style={{ color: theme.textPrimary }}>
             {isNew ? 'New Habit' : 'Habit Settings'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label="Close habit editor"
             className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
             style={{ color: theme.textPrimary }}
           >
@@ -266,6 +274,8 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 <button
                   type="button"
                   key={em}
+                  aria-label={`Choose ${em} icon`}
+                  aria-pressed={icon === em}
                   onClick={() => setIcon(em)}
                   className="flex h-9 w-9 items-center justify-center rounded-xl text-lg"
                   style={{
@@ -300,6 +310,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 <button
                   type="button"
                   key={opt.id}
+                  aria-pressed={type === opt.id}
                   onClick={() => setType(opt.id)}
                   className="theme-chip min-h-[40px] rounded-xl text-xs font-semibold"
                   style={{
@@ -331,6 +342,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 <button
                   type="button"
                   key={f.id}
+                  aria-pressed={frequencyType === f.id}
                   onClick={() => setFrequencyType(f.id)}
                   className="theme-chip min-h-[38px] rounded-xl px-2 text-xs font-semibold"
                   style={{
@@ -354,6 +366,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                     <button
                       type="button"
                       key={d}
+                      aria-pressed={active}
                       onClick={() => toggleDay(d)}
                       className="min-h-[36px] min-w-[44px] rounded-xl px-2.5 text-xs font-bold"
                       style={{
@@ -380,6 +393,8 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                     <button
                       type="button"
                       key={n}
+                      aria-pressed={weeklyTarget === n}
+                      aria-label={`${n} day${n === 1 ? '' : 's'} per week`}
                       onClick={() => setWeeklyTarget(n)}
                       className="h-8 w-8 rounded-lg text-xs font-bold tabular-nums"
                       style={{
@@ -406,6 +421,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               <div className="flex items-center gap-2 rounded-2xl p-1.5 glass-subtle">
                 <button
                   type="button"
+                  aria-label="Decrease daily target count"
                   onClick={() => setTargetCount((c) => Math.max(1, c - 1))}
                   className="h-9 w-9 rounded-xl font-bold glass-elevated"
                 >
@@ -416,6 +432,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 </span>
                 <button
                   type="button"
+                  aria-label="Increase daily target count"
                   onClick={() => setTargetCount((c) => Math.min(99, c + 1))}
                   className="h-9 w-9 rounded-xl font-bold glass-elevated"
                 >
@@ -425,10 +442,11 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
+              <label htmlFor="habit-time-of-day" className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
                 Routine Time of Day
               </label>
               <select
+                id="habit-time-of-day"
                 value={timeOfDay}
                 onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}
                 className="theme-input h-12 w-full rounded-2xl px-3 text-sm font-medium"
@@ -454,6 +472,8 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                   <button
                     type="button"
                     key={i}
+                    aria-label={sw === null ? 'Use theme accent color' : `Accent color ${sw}`}
+                    aria-pressed={active}
                     onClick={() => setAccentColor(sw)}
                     className="flex h-9 items-center justify-center rounded-xl px-2.5 text-xs font-semibold"
                     style={{
@@ -534,6 +554,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               <div className="flex items-center gap-2">
                 <input
                   type="time"
+                  aria-label="Habit reminder time"
                   value={reminderTime}
                   onChange={(e) => setReminderTime(e.target.value)}
                   className="theme-input rounded-xl px-2 py-1 text-xs"
@@ -541,6 +562,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 />
                 <input
                   type="checkbox"
+                  aria-label="Enable habit reminder"
                   checked={reminderEnabled && notifPermission === 'granted'}
                   onChange={(e) => void handleReminderToggle(e.target.checked)}
                   className="h-5 w-5"
@@ -549,12 +571,12 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               </div>
             </div>
             {reminderEnabled && notifPermission !== 'granted' && !reminderNotice && (
-              <p className="text-[11px] font-medium text-amber-500">
+              <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
                 Reminder is saved, but notifications will not fire until browser permission is granted.
               </p>
             )}
             {reminderNotice && (
-              <p className="text-[11px] font-medium text-amber-500">
+              <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
                 {reminderNotice}
               </p>
             )}
@@ -593,7 +615,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                   type="button"
                   disabled={isSaving}
                   onClick={() => setConfirmDelete(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-700 dark:text-red-400 glass-subtle disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
                   <span>Delete Permanently</span>
@@ -639,7 +661,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
           {saveError && (
             <p
               role="alert"
-              className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+              className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-400"
             >
               {saveError}
             </p>

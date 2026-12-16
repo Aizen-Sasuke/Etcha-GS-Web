@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
@@ -42,6 +42,7 @@ import {
   parseMoodFromNotes,
 } from '../utils/habits';
 import { CalendarCell } from './CalendarCell';
+import { useDialogFocus } from '../utils/a11y';
 
 interface HomeViewProps {
   trackers: Tracker[];
@@ -102,6 +103,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [timeFilter, setTimeFilter] = useState<'all' | TimeOfDay>('all');
   const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');
   const [showMonthPicker, setShowMonthPicker] = useState(false);
+  const monthPickerRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(monthPickerRef, showMonthPicker);
 
   const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
   const todayStr = getEffectiveTodayDate(rollover);
@@ -352,6 +355,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <AnimatePresence>
         {undoBanner && (
           <motion.div
+            role="status"
+            aria-live="polite"
             initial={{ opacity: 0, y: -10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.96 }}
@@ -381,6 +386,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             whileHover={{ scale: 1.06, rotate: -3 }}
             whileTap={{ scale: 0.9 }}
             onClick={() => onOpenHabitEditor(current)}
+            aria-label={`Edit ${current.title} settings`}
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl glass-elevated"
             title="Edit habit settings"
           >
@@ -399,6 +405,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 whileTap={{ scale: 0.88 }}
                 onClick={
                   isSupporter ? onToggleSupporterBadge : onOpenSupporterVault
+                }
+                aria-label={
+                  isSupporter
+                    ? 'Toggle supporter emblem'
+                    : 'Open Supporter & Freeze Vault'
                 }
                 title={
                   isSupporter
@@ -426,7 +437,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {todayFrozen && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-sky-500 font-semibold">
+                  <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 font-semibold">
                     <Snowflake className="h-3 w-3" /> Streak Frozen
                   </span>
                 </>
@@ -440,6 +451,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             whileHover={{ scale: 1.04, y: -1 }}
             whileTap={{ scale: 0.93 }}
             onClick={onOpenSupporterVault}
+            aria-label={`Streak Freeze Vault: ${currentMetrics.currentStreak} streak, ${vaultFreezes} freezes available`}
             className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold tabular-nums whitespace-nowrap glass-elevated"
             style={{ color: theme.textPrimary }}
             title="Streak Freeze Vault"
@@ -447,7 +459,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Flame className="h-4 w-4" style={{ color: habitAccentSafe }} />
             <span>{currentMetrics.currentStreak}</span>
             <span className="opacity-60">·</span>
-            <Snowflake className="h-3.5 w-3.5 text-sky-500" />
+            <Snowflake className="h-3.5 w-3.5 text-sky-700 dark:text-sky-300" />
             <span>{vaultFreezes}</span>
           </motion.button>
 
@@ -485,12 +497,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Full-width Habit Switcher Ribbon */}
       <section className="rounded-3xl p-4 glass-card space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl p-1 glass-subtle">
+          <div
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl p-1 glass-subtle"
+            role="group"
+            aria-label="Filter habits by time of day"
+          >
             {TIME_FILTERS.map((tf) => {
               const active = timeFilter === tf.id;
               return (
                 <button
                   key={tf.id}
+                  aria-pressed={active}
                   onClick={() => setTimeFilter(tf.id)}
                   className="relative min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap"
                   style={{
@@ -537,70 +554,98 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar md:flex-wrap md:overflow-visible md:pb-0">
-          {filteredTrackers.map((t, idx) => {
-            const selected = t.id === current.id;
-            const tAccent = t.accentColor || theme.primary;
-            return (
-              <motion.div
-                layout
-                key={t.id}
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.96 }}
-                className="theme-chip group relative flex shrink-0 items-center rounded-2xl"
-                style={{
-                  backgroundColor: selected
-                    ? tAccent
-                    : rgba(theme.border, theme.isDark ? 0.14 : 0.06),
-                  color: selected ? contrastOn(tAccent) : theme.textPrimary,
-                  border: `1px solid ${
-                    selected ? tAccent : rgba(theme.border, 0.16)
-                  }`,
-                }}
+          {filteredTrackers.length === 0 ? (
+            <div className="flex flex-wrap items-center gap-2.5 py-1 text-xs" style={{ color: theme.textSecondary }}>
+              <span>
+                No {TIME_FILTERS.find((f) => f.id === timeFilter)?.label.toLowerCase()} habits yet.
+              </span>
+              <button
+                type="button"
+                onClick={() => setTimeFilter('all')}
+                className="rounded-xl px-2.5 py-1 font-semibold glass-subtle"
+                style={{ color: accentSafe }}
               >
-                <button
-                  onClick={() => onSelectTracker(t.id)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    onOpenHabitEditor(t);
+                Show All
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenHabitEditor(null)}
+                className="rounded-xl px-2.5 py-1 font-semibold glass-subtle"
+                style={{ color: theme.textPrimary }}
+              >
+                + New Habit
+              </button>
+            </div>
+          ) : (
+            filteredTrackers.map((t, idx) => {
+              const selected = t.id === current.id;
+              const tAccent = t.accentColor || theme.primary;
+              return (
+                <motion.div
+                  layout
+                  key={t.id}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.96 }}
+                  className="theme-chip group relative flex shrink-0 items-center rounded-2xl"
+                  style={{
+                    backgroundColor: selected
+                      ? tAccent
+                      : rgba(theme.border, theme.isDark ? 0.14 : 0.06),
+                    color: selected ? contrastOn(tAccent) : theme.textPrimary,
+                    border: `1px solid ${
+                      selected ? tAccent : rgba(theme.border, 0.16)
+                    }`,
                   }}
-                  className="flex min-h-[40px] items-center gap-1.5 pl-3 pr-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
                 >
-                  <span>{t.icon}</span>
-                  <span className="max-w-[140px] truncate">{t.title}</span>
-                </button>
+                  <button
+                    aria-pressed={selected}
+                    onClick={() => onSelectTracker(t.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      onOpenHabitEditor(t);
+                    }}
+                    className="flex min-h-[40px] items-center gap-1.5 pl-3 pr-2.5 py-1.5 text-xs font-semibold whitespace-nowrap"
+                  >
+                    <span>{t.icon}</span>
+                    <span className="max-w-[140px] truncate">{t.title}</span>
+                  </button>
 
-                {selected && (
-                  <div className="flex items-center pr-1.5 gap-0.5">
-                    {idx > 0 && (
+                  {selected && (
+                    <div className="flex items-center pr-1.5 gap-0.5">
+                      {idx > 0 && (
+                        <button
+                          onClick={() => onReorderTracker(t.id, -1)}
+                          aria-label={`Move ${t.title} left`}
+                          title="Move left"
+                          className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {idx < filteredTrackers.length - 1 && (
+                        <button
+                          onClick={() => onReorderTracker(t.id, 1)}
+                          aria-label={`Move ${t.title} right`}
+                          title="Move right"
+                          className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
-                        onClick={() => onReorderTracker(t.id, -1)}
-                        title="Move left"
-                        className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                        onClick={() => onOpenHabitEditor(t)}
+                        aria-label={`Settings for ${t.title}`}
+                        title="Habit settings"
+                        className="flex h-6 w-6 items-center justify-center rounded-lg opacity-85 hover:opacity-100"
                       >
-                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <MoreHorizontal className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                    {idx < filteredTrackers.length - 1 && (
-                      <button
-                        onClick={() => onReorderTracker(t.id, 1)}
-                        title="Move right"
-                        className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                    <button
-                      onClick={() => onOpenHabitEditor(t)}
-                      title="Habit settings"
-                      className="flex h-6 w-6 items-center justify-center rounded-lg opacity-85 hover:opacity-100"
-                    >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-              </motion.div>
-            );
-          })}
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })
+          )}
 
           <motion.button
             whileHover={{ scale: 1.03 }}
@@ -677,7 +722,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   {currentMetrics.strengthScore}% · {currentMetrics.strengthLabel}
                 </p>
-                <div className="mt-1.5 ml-auto h-2 w-28 overflow-hidden rounded-full glass-subtle">
+                <div
+                  role="progressbar"
+                  aria-valuenow={currentMetrics.strengthScore}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label="Habit strength"
+                  className="mt-1.5 ml-auto h-2 w-28 overflow-hidden rounded-full glass-subtle"
+                >
                   <motion.div
                     initial={false}
                     animate={{ width: `${currentMetrics.strengthScore}%` }}
@@ -720,12 +772,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <p className="text-xs font-medium" style={{ color: theme.textSecondary }}>
                 Today&apos;s mood
               </p>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                role="group"
+                aria-label="Today's mood"
+              >
                 {MOOD_OPTIONS.map((m) => {
                   const selected = currentTodayMood === m.emoji;
                   return (
                     <motion.button
                       key={m.emoji}
+                      aria-pressed={selected}
                       whileHover={{ scale: 1.05, y: -1 }}
                       whileTap={{ scale: 0.9 }}
                       onClick={() => onSelectMoodToday(m.emoji)}
@@ -869,7 +926,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             </span>
                           ) : tracker.type === 'bad' ? (
                             metrics.todayCount > 0 ? (
-                              <span className="font-semibold text-red-500">
+                              <span className="font-semibold text-red-700 dark:text-red-400">
                                 {metrics.todayCount} relapse{metrics.todayCount === 1 ? '' : 's'} today
                               </span>
                             ) : (
@@ -898,6 +955,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       whileHover={{ scale: 1.07 }}
                       whileTap={{ scale: 0.88 }}
                       onClick={() => onQuickCheckIn(tracker, null)}
+                      aria-label={
+                        tracker.type === 'bad'
+                          ? `Log relapse for ${tracker.title}`
+                          : `Check in ${tracker.title}`
+                      }
                       className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums"
                       style={{
                         backgroundColor:
@@ -908,7 +970,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             : rgba(theme.border, theme.isDark ? 0.16 : 0.08),
                         color:
                           tracker.type === 'bad' && metrics.todayCount > 0
-                            ? '#DC2626'
+                            ? theme.isDark
+                              ? '#F87171'
+                              : '#B91C1C'
                             : tracker.type !== 'bad' && isDone
                             ? contrastOn(tAccent)
                             : theme.textPrimary,
@@ -1119,6 +1183,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={() => setShowMonthPicker(false)}
           >
             <motion.div
+              ref={monthPickerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="month-picker-title"
+              tabIndex={-1}
               initial={{ opacity: 0, scale: 0.93, y: 14 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 12 }}
@@ -1128,16 +1197,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex items-center justify-between">
                 <button
                   onClick={() => setViewYear((y) => y - 1)}
+                  aria-label="Previous year"
                   className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                  style={{ color: theme.textPrimary }}
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <span className="text-lg font-bold tabular-nums" style={{ color: theme.textPrimary }}>
+                <span
+                  id="month-picker-title"
+                  className="text-lg font-bold tabular-nums"
+                  style={{ color: theme.textPrimary }}
+                >
                   {viewYear}
                 </span>
                 <button
                   onClick={() => setViewYear((y) => y + 1)}
+                  aria-label="Next year"
                   className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
+                  style={{ color: theme.textPrimary }}
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>

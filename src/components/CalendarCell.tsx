@@ -4,6 +4,7 @@ import { Check, Snowflake, X } from 'lucide-react';
 import { CellShape, CheckmarkStyle } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { contrastOn, rgba } from '../theme/contrast';
+import { buildCalendarCellAriaLabel } from '../utils/a11y';
 
 interface CalendarCellProps {
   dayNum: number;
@@ -28,6 +29,7 @@ interface CalendarCellProps {
 
 export const CalendarCell: React.FC<CalendarCellProps> = ({
   dayNum,
+  dateString,
   count,
   targetCount,
   isToday,
@@ -371,6 +373,19 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
       onPointerUp={clearTimer}
       onPointerLeave={clearTimer}
       onPointerCancel={clearTimer}
+      aria-label={buildCalendarCellAriaLabel({
+        dateString,
+        count,
+        targetCount,
+        isFuture,
+        isScheduled,
+        isFrozen,
+        isVacation,
+        isPaused,
+        isBadHabit,
+        moodEmoji,
+        hasNotes,
+      })}
       title={
         isFuture
           ? 'Upcoming'

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { BookOpen, X } from 'lucide-react';
 import { HabitEntry, MOOD_OPTIONS, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -8,6 +8,7 @@ import {
   formatNotesWithMood,
   parseMoodFromNotes,
 } from '../../utils/habits';
+import { useDialogFocus } from '../../utils/a11y';
 
 interface DailyJournalModalProps {
   tracker: Tracker;
@@ -32,6 +33,8 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
   onClose,
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, true);
 
   const currentEntry = entries.find(
     (e) => e.trackerId === tracker.id && e.dateString === dateString
@@ -75,6 +78,11 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="daily-journal-title"
+        tabIndex={-1}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
         onClick={(e) => e.stopPropagation()}
       >
@@ -85,7 +93,7 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
           <div className="flex items-center gap-2.5">
             <BookOpen className="h-5 w-5" style={{ color: accentSafe }} />
             <div>
-              <h2 className="text-lg font-bold" style={{ color: theme.textPrimary }}>
+              <h2 id="daily-journal-title" className="text-lg font-bold" style={{ color: theme.textPrimary }}>
                 Daily Journal · {tracker.icon} {tracker.title}
               </h2>
               <p className="text-xs" style={{ color: theme.textSecondary }}>
@@ -115,6 +123,8 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
                 return (
                   <button
                     key={m.emoji}
+                    type="button"
+                    aria-pressed={active}
                     onClick={() => setMood((prev) => (prev === m.emoji ? null : m.emoji))}
                     className="flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
                     style={{
@@ -144,6 +154,7 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
               {REFLECTION_PROMPTS.map((p) => (
                 <button
                   key={p}
+                  type="button"
                   onClick={() => appendPrompt(p)}
                   className="rounded-xl px-3 py-1.5 text-xs font-medium glass-subtle"
                   style={{ color: theme.textPrimary }}
@@ -156,6 +167,7 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
 
           {/* Rich Note Editor */}
           <textarea
+            aria-label="Daily journal reflection"
             rows={5}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -199,7 +211,7 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
           <div className="px-5 pb-3">
             <p
               role="alert"
-              className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+              className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-400"
             >
               {saveError}
             </p>
