@@ -16,6 +16,7 @@ import {
   parseDateKey,
   WEEKLY_MILESTONES,
 } from '../utils/habits';
+import { InsightsPanel } from './InsightsPanel';
 
 interface AnalyticsViewProps {
   trackers: Tracker[];
@@ -33,7 +34,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onSelectTracker,
 }) => {
   const { theme } = useTheme();
-  const [subTab, setSubTab] = useState<'overview' | 'heatmap'>('overview');
+  const [subTab, setSubTab] = useState<'overview' | 'heatmap' | 'insights'>('overview');
   const [rangeMode, setRangeMode] = useState<'all' | 'year'>('year');
   const [selectedHeatDay, setSelectedHeatDay] = useState<{
     date: string;
@@ -256,6 +257,24 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               />
             )}
             <span className="relative z-10">Year Heatmap</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={subTab === 'insights'}
+            onClick={() => setSubTab('insights')}
+            className="relative min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+            style={{
+              color: subTab === 'insights' ? contrastOn(theme.primary) : theme.textSecondary,
+            }}
+          >
+            {subTab === 'insights' && (
+              <motion.span
+                layoutId="analytics_subtab"
+                className="absolute inset-0 rounded-xl"
+                style={{ backgroundColor: theme.primary }}
+              />
+            )}
+            <span className="relative z-10">Insights</span>
           </button>
         </div>
       </div>
@@ -614,11 +633,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
             {/* Behavioral & Habit Correlation Insights */}
             <div className="rounded-3xl p-5 glass-card space-y-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4" style={{ color: habitAccentSafe }} />
-                <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                  Behavioral & Habit Correlation Insights
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4" style={{ color: habitAccentSafe }} />
+                  <h2 className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                    Behavioral & Habit Correlation Insights
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('insights')}
+                  className="min-h-[32px] rounded-lg px-2 py-1 text-xs font-semibold whitespace-nowrap"
+                  style={{ color: habitAccentSafe }}
+                >
+                  Full Insights →
+                </button>
               </div>
               <div className="space-y-2.5">
                 {insights.map((line, i) => (
@@ -637,7 +666,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
         </motion.div>
-      ) : (
+      ) : subTab === 'heatmap' ? (
         /* Tab 2: Year Heatmap */
         <motion.div
           key="heatmap"
@@ -792,6 +821,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           )}
         </motion.div>
+      ) : (
+        <InsightsPanel
+          trackers={trackers}
+          entries={entries}
+          prefs={prefs}
+          selectedTrackerId={current.id}
+          onSelectTracker={onSelectTracker}
+        />
       )}
       </AnimatePresence>
     </div>

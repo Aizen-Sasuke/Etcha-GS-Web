@@ -8,6 +8,7 @@ import {
 
 export const DAY_CODES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
 export const WEEKDAY_ORDER = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
+export const DEMO_TRACKER_ID = 'sample_mindful';
 const MS_PER_DAY = 86400000;
 
 export function normalizeFrequencyType(raw?: string): FrequencyType {
@@ -101,7 +102,7 @@ export function getStartOfWeek(dateString: string): string {
   return epochDayToDateKey(getWeekStartEpochDay(dateKeyToEpochDay(dateString)));
 }
 
-function getVacationEpochBounds(
+export function getVacationEpochBounds(
   prefs: PreferencesMap
 ): { start: number; end: number } | null {
   if (prefs.vacation_enabled !== 'true') return null;
@@ -210,7 +211,7 @@ export function applyPauseUpdate(
   };
 }
 
-function buildPauseChecker(tracker: Tracker): (epochDay: number) => boolean {
+export function buildPauseChecker(tracker: Tracker): (epochDay: number) => boolean {
   const intervals: Array<[number, number]> = [];
   const exactDays = new Set<number>();
 
@@ -262,7 +263,7 @@ export function isTrackerPausedOnDate(tracker: Tracker, dateString: string): boo
   return buildPauseChecker(tracker)(dateKeyToEpochDay(dateString));
 }
 
-function buildScheduleChecker(tracker: Tracker): (epochDay: number) => boolean {
+export function buildScheduleChecker(tracker: Tracker): (epochDay: number) => boolean {
   const freq = normalizeFrequencyType(tracker.frequencyType);
   if (freq === 'daily' || freq === 'weekly_quota') {
     return () => true;
@@ -291,7 +292,7 @@ export function isScheduledOnDate(tracker: Tracker, dateString: string): boolean
   return buildScheduleChecker(tracker)(dateKeyToEpochDay(dateString));
 }
 
-function buildFrozenEpochSet(prefs: PreferencesMap): Set<number> {
+export function buildFrozenEpochSet(prefs: PreferencesMap): Set<number> {
   const set = new Set<number>();
   if (isValidDateKey(prefs.streak_freeze_date)) {
     set.add(dateKeyToEpochDay(prefs.streak_freeze_date));
@@ -337,14 +338,14 @@ export function getMoodLabel(emoji: string | null): string {
   return MOOD_OPTIONS.find((m) => m.emoji === emoji)?.label ?? '';
 }
 
-interface EntryAggregates {
+export interface EntryAggregates {
   countByDay: Map<number, number>;
   totalCount: number;
   totalDays: number;
   earliestDataDay: number | null;
 }
 
-function buildEntryAggregates(
+export function buildEntryAggregates(
   trackerId: string,
   entries: HabitEntry[],
   todayEpoch: number
@@ -382,6 +383,23 @@ function buildEntryAggregates(
   return { countByDay, totalCount, totalDays, earliestDataDay };
 }
 
+export function getEffectiveStartEpoch(
+  tracker: Tracker,
+  agg: EntryAggregates,
+  todayEpoch: number
+): number {
+  const createdEpoch = isValidDateKey(tracker.createdDate)
+    ? dateKeyToEpochDay(tracker.createdDate)
+    : null;
+  let startEpoch: number | null = createdEpoch;
+  if (agg.earliestDataDay !== null) {
+    if (startEpoch === null || agg.earliestDataDay < startEpoch) {
+      startEpoch = agg.earliestDataDay;
+    }
+  }
+  return startEpoch ?? todayEpoch;
+}
+
 export function getTrackerStartDate(
   tracker: Tracker,
   entries: HabitEntry[],
@@ -390,17 +408,7 @@ export function getTrackerStartDate(
   const today = isValidDateKey(todayOverride) ? todayOverride : getEffectiveTodayDate(0);
   const todayEpoch = dateKeyToEpochDay(today);
   const agg = buildEntryAggregates(tracker.id, entries, todayEpoch);
-  const createdEpoch = isValidDateKey(tracker.createdDate)
-    ? dateKeyToEpochDay(tracker.createdDate)
-    : null;
-
-  let startEpoch: number | null = createdEpoch;
-  if (agg.earliestDataDay !== null) {
-    if (startEpoch === null || agg.earliestDataDay < startEpoch) {
-      startEpoch = agg.earliestDataDay;
-    }
-  }
-  return epochDayToDateKey(startEpoch ?? todayEpoch);
+  return epochDayToDateKey(getEffectiveStartEpoch(tracker, agg, todayEpoch));
 }
 
 export interface ConsistencyResult {
@@ -965,29 +973,47 @@ export function computeCorrelationInsights(
     );
   }
 
-  // 3. Cross-habit co-occurrence (skipping avoidance habits so relapses aren't paired as positive completions)
+  // 3. Cross-habit co-occurrence (exclude demo habit from real habits & skip avoidance habits)
+  const isViewingDemo = activeTracker.id === DEMO_TRACKER_ID;
   const activeDates = new Set(activeEntries.map((e) => e.dateString));
-  let bestPartner: { title: string; icon: string; pct: number } | null = null;
-  for (const other of allTrackers) {
-    if (other.id === activeTracker.id || other.isArchived || other.type === 'bad') continue;
-    const otherDates = new Set(
-      allEntries
-        .filter((e) => e.trackerId === other.id && e.count > 0 && e.dateString <= today)
-        .map((e) => e.dateString)
-    );
-    if (otherDates.size < 2) continue;
-    let overlap = 0;
-    for (const d of activeDates) {
-      if (otherDates.has(d)) overlap++;
-    }
-    const pct = Math.round((overlap / activeDates.size) * 100);
-    if (pct >= 35 && (!bestPartner || pct > bestPartner.pct)) {
-      bestPartner = { title: other.title, icon: other.icon, pct };
+  let bestPartner: { title: string; icon: string; pct: number; shared: number } | null = null;
+  if (!isViewingDemo && activeDates.size >= 7) {
+    for (const other of allTrackers) {
+      if (
+        other.id === activeTracker.id ||
+        other.id === DEMO_TRACKER_ID ||
+        other.isArchived ||
+        other.type === 'bad'
+      ) {
+        continue;
+      }
+      const otherPaused = buildPauseChecker(other);
+      const otherDates = new Set(
+        allEntries
+          .filter(
+            (e) =>
+              e.trackerId === other.id &&
+              e.count > 0 &&
+              isValidDateKey(e.dateString) &&
+              e.dateString <= today &&
+              !otherPaused(dateKeyToEpochDay(e.dateString))
+          )
+          .map((e) => e.dateString)
+      );
+      if (otherDates.size < 5) continue;
+      let overlap = 0;
+      for (const d of activeDates) {
+        if (otherDates.has(d)) overlap++;
+      }
+      const pct = Math.round((overlap / activeDates.size) * 100);
+      if (overlap >= 5 && pct >= 35 && (!bestPartner || pct > bestPartner.pct)) {
+        bestPartner = { title: other.title, icon: other.icon, pct, shared: overlap };
+      }
     }
   }
   if (bestPartner) {
     insights.push(
-      `Habit stack: ${bestPartner.pct}% of days you complete ${activeTracker.title}, you also log ${bestPartner.icon} ${bestPartner.title}.`
+      `Habit association: ${bestPartner.pct}% of days you complete ${activeTracker.title}, you also log ${bestPartner.icon} ${bestPartner.title} (${bestPartner.shared} shared days — not causal).`
     );
   } else {
     const start14 = epochDayToDateKey(todayEpoch - 13);
