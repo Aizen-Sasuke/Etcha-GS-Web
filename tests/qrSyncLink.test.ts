@@ -1,5 +1,12 @@
+import 'fake-indexeddb/auto';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  buildBackupPayload,
+  db,
+  initializeDatabase,
+  parseBackupJson,
+} from '../src/db/database';
 import {
   decodeSyncInput,
   encodeSyncPayload,
@@ -154,5 +161,52 @@ describe('syncLink QR generation and compression', () => {
         }),
       /Could not render QR code \(SVG encoder failed\)\./
     );
+  });
+
+  it('generates a crisp QR code for a seeded starter database and preserves all records on import', async () => {
+    await db.trackers.clear();
+    await db.entries.clear();
+    await db.preferences.clear();
+    await initializeDatabase();
+
+    const payload = await buildBackupPayload();
+    const result = await generateSyncQrCode(payload);
+
+    assert.equal(result.qrStatus, 'ready');
+    assert.equal(result.qrSupported, true);
+    assert.ok(result.qrDataUrl?.startsWith('data:image/png;base64,'));
+    assert.ok(result.urlByteLength <= MAX_QR_CHARS);
+
+    const decoded = await decodeSyncInput(result.url);
+    const preview = parseBackupJson(decoded);
+    assert.equal(preview.trackerCount, payload.trackers.length);
+    assert.equal(preview.entryCount, payload.entries.length);
+  });
+
+  it('compacts redundant metadata so medium-large histories (>3KB raw URL) still generate a valid QR code', async () => {
+    const base = makePayload(180, 28);
+    // Add extra deviceIds/default properties to simulate a larger real-device export
+    base.entries = base.entries.map((e, i) => ({
+      ...e,
+      dateString: `2026-${String((i % 9) + 1).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`,
+      deviceId: `dev_1234567890_${i}`,
+      notes: i % 3 === 0 ? `Focused check-in #${i}` : null,
+    }));
+
+    const rawEncoded = await encodeSyncPayload(base, MAX_QR_CHARS);
+    assert.ok(
+      rawEncoded.urlByteLength > 1800,
+      `Expected raw URL to be large enough to trigger compaction, got ${rawEncoded.urlByteLength}`
+    );
+
+    const result = await generateSyncQrCode(base);
+    assert.equal(result.qrStatus, 'ready');
+    assert.equal(result.qrSupported, true);
+    assert.ok(result.qrDataUrl?.startsWith('data:image/png;base64,'));
+    assert.ok(result.urlByteLength < rawEncoded.urlByteLength);
+
+    const preview = parseBackupJson(await decodeSyncInput(result.url));
+    assert.equal(preview.trackerCount, 1);
+    assert.equal(preview.entryCount, 180);
   });
 });

@@ -202,7 +202,7 @@ export const ArchivedHabitsModal: React.FC<{
 /* 2. Vacation Mode Modal */
 export const VacationModeModal: React.FC<{
   prefs: PreferencesMap;
-  onSave: (enabled: boolean, start: string, end: string) => void;
+  onSave: (enabled: boolean, start: string, end: string) => Promise<void> | void;
   onClose: () => void;
 }> = ({ prefs, onSave, onClose }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
@@ -210,6 +210,27 @@ export const VacationModeModal: React.FC<{
   const [enabled, setEnabled] = useState(prefs.vacation_enabled === 'true');
   const [startDate, setStartDate] = useState(prefs.vacation_start_date || today);
   const [endDate, setEndDate] = useState(prefs.vacation_end_date || today);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const handleSave = async () => {
+    if (isSaving) return;
+    if (enabled && (!startDate || !endDate || startDate > endDate)) {
+      setSaveError('End date must be on or after start date.');
+      return;
+    }
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await onSave(enabled, startDate, endDate);
+      onClose();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Unable to save Vacation Mode settings.'
+      );
+      setIsSaving(false);
+    }
+  };
 
   return (
     <div
@@ -280,22 +301,30 @@ export const VacationModeModal: React.FC<{
           </div>
         </div>
 
+        {saveError && (
+          <p
+            role="alert"
+            className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500"
+          >
+            {saveError}
+          </p>
+        )}
+
         <div className="flex justify-end gap-2 pt-2">
           <button
             onClick={onClose}
-            className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+            disabled={isSaving}
+            className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
           >
             Cancel
           </button>
           <button
-            onClick={() => {
-              onSave(enabled, startDate, endDate);
-              onClose();
-            }}
-            className="min-h-[40px] rounded-2xl px-5 py-2 text-xs font-bold"
+            onClick={() => void handleSave()}
+            disabled={isSaving}
+            className="min-h-[40px] rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
             style={{ backgroundColor: theme.primary, color: onPrimary }}
           >
-            Save Vacation
+            {isSaving ? 'Saving...' : 'Save Vacation'}
           </button>
         </div>
       </div>
@@ -312,7 +341,7 @@ export const PastLogModal: React.FC<{
     dateString: string,
     count: number,
     notes: string | null
-  ) => void;
+  ) => Promise<void> | void;
   onClose: () => void;
 }> = ({ trackers, defaultTrackerId, onSaveLog, onClose }) => {
   const { theme, onPrimary } = useTheme();
@@ -324,12 +353,23 @@ export const PastLogModal: React.FC<{
   const [count, setCount] = useState(1);
   const [mood, setMood] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!trackerId || !dateString) return;
-    onSaveLog(trackerId, dateString, count, formatNotesWithMood(mood, text));
-    onClose();
+    if (!trackerId || !dateString || isSaving) return;
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await onSaveLog(trackerId, dateString, count, formatNotesWithMood(mood, text));
+      onClose();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Unable to save past log.'
+      );
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -436,21 +476,32 @@ export const PastLogModal: React.FC<{
           style={{ color: theme.textPrimary }}
         />
 
+        {saveError && (
+          <p
+            role="alert"
+            className="rounded-xl bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-500"
+          >
+            {saveError}
+          </p>
+        )}
+
         <div className="flex justify-end gap-2">
           <button
             type="button"
+            disabled={isSaving}
             onClick={onClose}
-            className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+            className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl px-5 py-2 text-xs font-bold"
+            disabled={isSaving}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
             style={{ backgroundColor: theme.primary, color: onPrimary }}
           >
             <Plus className="h-4 w-4" />
-            <span>Save Log</span>
+            <span>{isSaving ? 'Saving...' : 'Save Log'}</span>
           </button>
         </div>
       </form>

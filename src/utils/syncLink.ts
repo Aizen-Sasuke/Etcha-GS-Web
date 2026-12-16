@@ -2,7 +2,8 @@ import QRCode from 'qrcode';
 import { BackupPayload } from '../types/etcha';
 
 export const SYNC_HASH_PREFIX = 'etcha-sync=';
-export const MAX_QR_CHARS = 2400;
+// QR Version 40 Error Correction Level L holds up to 2,953 bytes in byte mode.
+export const MAX_QR_CHARS = 2950;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -90,20 +91,11 @@ export interface GenerateSyncQrOptions {
   toSvgString?: (text: string) => Promise<string>;
 }
 
-export async function encodeSyncPayload(
-  payload: BackupPayload,
+async function encodeSerializableSyncObject(
+  data: unknown,
   maxQrBytes = MAX_QR_CHARS
 ): Promise<EncodedSyncPayload> {
-  if (
-    !payload ||
-    typeof payload !== 'object' ||
-    !Array.isArray(payload.trackers) ||
-    !Array.isArray(payload.entries)
-  ) {
-    throw new Error('Invalid sync payload: habits and log entries lists are required.');
-  }
-
-  const jsonText = JSON.stringify(payload);
+  const jsonText = JSON.stringify(data);
   if (!jsonText) {
     throw new Error('Unable to serialize sync payload.');
   }
@@ -131,6 +123,81 @@ export async function encodeSyncPayload(
   };
 }
 
+/**
+ * Produces a smaller, 100% parseBackupJson-compatible sync object by stripping
+ * local-only/derived metadata (id, deviceId, updatedAt, default tracker flags,
+ * empty preferences) and grouping entries by trackerId.
+ */
+function compactSyncPayloadForQr(payload: BackupPayload): Record<string, unknown> {
+  const entriesByTracker: Record<string, Array<Record<string, unknown>>> = {};
+  for (const e of payload.entries) {
+    const item: Record<string, unknown> = { date: e.dateString };
+    if (e.count !== 1) item.count = e.count;
+    if (e.notes) item.notes = e.notes;
+    (entriesByTracker[e.trackerId] ??= []).push(item);
+  }
+
+  const trackers = payload.trackers.map((t, idx) => {
+    const out: Record<string, unknown> = {
+      id: t.id,
+      title: t.title,
+      icon: t.icon,
+    };
+    if (t.sortOrder !== idx) out.sortOrder = t.sortOrder;
+    if (t.accentColor) out.accentColor = t.accentColor;
+    if (t.type !== 'good') out.type = t.type;
+    if (t.frequencyType !== 'daily') out.frequencyType = t.frequencyType;
+    if (t.targetDays !== 'MON,TUE,WED,THU,FRI,SAT,SUN') out.targetDays = t.targetDays;
+    if (t.targetCount !== 1) out.targetCount = t.targetCount;
+    if (t.timeOfDay !== 'anytime') out.timeOfDay = t.timeOfDay;
+    if (t.weeklyTarget !== 7) out.weeklyTarget = t.weeklyTarget;
+    if (t.isArchived) out.isArchived = true;
+    if (t.reminderEnabled) out.reminderEnabled = true;
+    if (t.reminderTime !== '21:00') out.reminderTime = t.reminderTime;
+    if (t.pausedUntilDate) out.pausedUntilDate = t.pausedUntilDate;
+    if (t.pausedFromDate) out.pausedFromDate = t.pausedFromDate;
+    if (t.pausedRanges && t.pausedRanges.length > 0) out.pausedRanges = t.pausedRanges;
+    if (t.pausedDates && t.pausedDates.length > 0) out.pausedDates = t.pausedDates;
+    if (t.createdDate) out.createdDate = t.createdDate;
+    if (t.defaultFocusMinutes !== 25) out.defaultFocusMinutes = t.defaultFocusMinutes;
+    return out;
+  });
+
+  const preferences: Record<string, string> = {};
+  if (payload.preferences && typeof payload.preferences === 'object') {
+    for (const [k, v] of Object.entries(payload.preferences)) {
+      if (v !== '' && !k.startsWith('__sync_') && k !== 'active_focus_session_json') {
+        preferences[k] = v;
+      }
+    }
+  }
+
+  return {
+    app: payload.app || 'EtchaHabitBackup',
+    version: payload.version || 3,
+    exported_at: payload.exported_at,
+    trackers,
+    entries: entriesByTracker,
+    preferences,
+  };
+}
+
+export async function encodeSyncPayload(
+  payload: BackupPayload,
+  maxQrBytes = MAX_QR_CHARS
+): Promise<EncodedSyncPayload> {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    !Array.isArray(payload.trackers) ||
+    !Array.isArray(payload.entries)
+  ) {
+    throw new Error('Invalid sync payload: habits and log entries lists are required.');
+  }
+
+  return encodeSerializableSyncObject(payload, maxQrBytes);
+}
+
 function isQrCapacityError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   return msg.includes('too big') || msg.includes('capacity') || msg.includes('overflow');
@@ -141,8 +208,20 @@ export async function generateSyncQrCode(
   options?: GenerateSyncQrOptions
 ): Promise<GeneratedSyncQrData> {
   const maxBytes = options?.maxQrBytes ?? MAX_QR_CHARS;
-  const encoded = await encodeSyncPayload(payload, maxBytes);
+  let encoded = await encodeSyncPayload(payload, maxBytes);
   const summary = `${payload.trackers.length} habits · ${payload.entries.length} logs`;
+
+  // Use lossless compact representation whenever raw payload approaches dense QR sizes
+  // or exceeds maxBytes, keeping small payloads verbatim and larger histories scannable.
+  if (encoded.urlByteLength > Math.min(maxBytes, 1400)) {
+    const compacted = await encodeSerializableSyncObject(
+      compactSyncPayloadForQr(payload),
+      maxBytes
+    );
+    if (compacted.qrSupported && compacted.urlByteLength < encoded.urlByteLength) {
+      encoded = compacted;
+    }
+  }
 
   if (!encoded.qrSupported) {
     return {
@@ -158,7 +237,7 @@ export async function generateSyncQrCode(
     options?.toDataUrl ??
     ((text: string) =>
       QRCode.toDataURL(text, {
-        width: 220,
+        width: 360,
         margin: 2,
         color: { dark: '#131311', light: '#FFFFFF' },
         errorCorrectionLevel: 'L',
@@ -169,7 +248,7 @@ export async function generateSyncQrCode(
     ((text: string) =>
       QRCode.toString(text, {
         type: 'svg',
-        width: 220,
+        width: 360,
         margin: 2,
         color: { dark: '#131311', light: '#FFFFFF' },
         errorCorrectionLevel: 'L',

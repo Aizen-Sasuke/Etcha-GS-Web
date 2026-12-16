@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Archive, Trash2, X } from 'lucide-react';
 import {
   FrequencyType,
@@ -13,13 +13,19 @@ import {
   getEffectiveTodayDate,
   WEEKDAY_ORDER,
 } from '../../utils/habits';
+import {
+  getNotificationPermissionStatus,
+  NotificationPermissionState,
+  requestNotificationPermissionSafe,
+} from '../../utils/celebrations';
+import { isValidReminderTime } from '../../utils/reminders';
 
 interface HabitEditorModalProps {
   tracker: Tracker | null; // null = create new
   todayStr?: string;
-  onSave: (tracker: Tracker) => void;
-  onArchiveToggle?: (tracker: Tracker) => void;
-  onDelete?: (tracker: Tracker) => void;
+  onSave: (tracker: Tracker) => Promise<void> | void;
+  onArchiveToggle?: (tracker: Tracker) => Promise<void> | void;
+  onDelete?: (tracker: Tracker) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -84,6 +90,24 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
     tracker?.pausedUntilDate ?? ''
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(
+    () => getNotificationPermissionStatus()
+  );
+  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncPermission = () => {
+      setNotifPermission(getNotificationPermissionStatus());
+    };
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', syncPermission);
+    return () => {
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', syncPermission);
+    };
+  }, []);
 
   const toggleDay = (code: string) => {
     setTargetDays((prev) =>
@@ -95,9 +119,49 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleReminderToggle = async (checked: boolean) => {
+    setReminderNotice(null);
+    if (!checked) {
+      setReminderEnabled(false);
+      return;
+    }
+    const current = getNotificationPermissionStatus();
+    setNotifPermission(current);
+    if (current === 'unsupported') {
+      setReminderEnabled(false);
+      setReminderNotice('Browser notifications are not supported in this browser.');
+      return;
+    }
+    if (current === 'denied') {
+      setReminderEnabled(false);
+      setReminderNotice(
+        'Notifications are blocked in your browser site settings. Allow notifications to enable habit reminders.'
+      );
+      return;
+    }
+    if (current === 'granted') {
+      setReminderEnabled(true);
+      return;
+    }
+    const result = await requestNotificationPermissionSafe();
+    setNotifPermission(result);
+    if (result === 'granted') {
+      setReminderEnabled(true);
+    } else {
+      setReminderEnabled(false);
+      setReminderNotice(
+        result === 'denied'
+          ? 'Notification permission was denied. Enable it in browser settings to use reminders.'
+          : 'Notification permission was dismissed. Habit reminder stays off.'
+      );
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || isSaving) return;
+    setSaveError(null);
+    setIsSaving(true);
     const pausePatch = applyPauseUpdate(
       tracker,
       pausedUntilDate.trim() || null,
@@ -125,7 +189,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
           : 7,
       isArchived: tracker?.isArchived ?? false,
       reminderEnabled,
-      reminderTime,
+      reminderTime: isValidReminderTime(reminderTime) ? reminderTime : '21:00',
       pausedUntilDate: pausePatch.pausedUntilDate,
       pausedFromDate: pausePatch.pausedFromDate,
       pausedRanges: pausePatch.pausedRanges,
@@ -133,7 +197,14 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
       createdDate: tracker?.createdDate ?? effectiveToday,
       defaultFocusMinutes: Math.max(5, Math.min(180, defaultFocusMinutes)),
     };
-    onSave(saved);
+    try {
+      await onSave(saved);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Unable to save habit to IndexedDB.'
+      );
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -444,31 +515,49 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
           </div>
 
           {/* Per-habit reminder */}
-          <div className="flex items-center justify-between rounded-2xl p-3.5 glass-subtle">
-            <div>
-              <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
-                Habit Reminder
-              </p>
-              <p className="text-xs" style={{ color: theme.textSecondary }}>
-                Schedule notification at {reminderTime}
-              </p>
+          <div className="space-y-2 rounded-2xl p-3.5 glass-subtle">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-semibold" style={{ color: theme.textPrimary }}>
+                  Habit Reminder
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  {reminderEnabled && notifPermission === 'granted'
+                    ? `Active daily notification at ${reminderTime}`
+                    : notifPermission === 'denied'
+                    ? 'Blocked in browser site settings'
+                    : notifPermission === 'unsupported'
+                    ? 'Notifications unavailable in this browser'
+                    : `Schedule notification at ${reminderTime}`}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="time"
+                  value={reminderTime}
+                  onChange={(e) => setReminderTime(e.target.value)}
+                  className="theme-input rounded-xl px-2 py-1 text-xs"
+                  style={{ color: theme.textPrimary }}
+                />
+                <input
+                  type="checkbox"
+                  checked={reminderEnabled && notifPermission === 'granted'}
+                  onChange={(e) => void handleReminderToggle(e.target.checked)}
+                  className="h-5 w-5"
+                  style={{ accentColor: theme.primary }}
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="time"
-                value={reminderTime}
-                onChange={(e) => setReminderTime(e.target.value)}
-                className="theme-input rounded-xl px-2 py-1 text-xs"
-                style={{ color: theme.textPrimary }}
-              />
-              <input
-                type="checkbox"
-                checked={reminderEnabled}
-                onChange={(e) => setReminderEnabled(e.target.checked)}
-                className="h-5 w-5"
-                style={{ accentColor: theme.primary }}
-              />
-            </div>
+            {reminderEnabled && notifPermission !== 'granted' && !reminderNotice && (
+              <p className="text-[11px] font-medium text-amber-500">
+                Reminder is saved, but notifications will not fire until browser permission is granted.
+              </p>
+            )}
+            {reminderNotice && (
+              <p className="text-[11px] font-medium text-amber-500">
+                {reminderNotice}
+              </p>
+            )}
           </div>
 
           {/* Archive & Delete for existing */}
@@ -477,8 +566,21 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               {onArchiveToggle && (
                 <button
                   type="button"
-                  onClick={() => onArchiveToggle(tracker)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold glass-subtle"
+                  disabled={isSaving}
+                  onClick={async () => {
+                    if (isSaving) return;
+                    setSaveError(null);
+                    setIsSaving(true);
+                    try {
+                      await onArchiveToggle(tracker);
+                    } catch (err) {
+                      setSaveError(
+                        err instanceof Error ? err.message : 'Unable to update archive status.'
+                      );
+                      setIsSaving(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
                   style={{ color: theme.textPrimary }}
                 >
                   <Archive className="h-4 w-4" />
@@ -489,8 +591,9 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
               {onDelete && !confirmDelete && (
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={() => setConfirmDelete(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
                   <span>Delete Permanently</span>
@@ -501,22 +604,45 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    disabled={isSaving}
                     onClick={() => setConfirmDelete(false)}
-                    className="min-h-[40px] rounded-xl px-3 py-2 text-xs font-semibold glass-subtle"
+                    className="min-h-[40px] rounded-xl px-3 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
                     style={{ color: theme.textPrimary }}
                   >
                     Keep Habit
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDelete(tracker)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white"
+                    disabled={isSaving}
+                    onClick={async () => {
+                      if (isSaving) return;
+                      setSaveError(null);
+                      setIsSaving(true);
+                      try {
+                        await onDelete(tracker);
+                      } catch (err) {
+                        setSaveError(
+                          err instanceof Error ? err.message : 'Unable to delete habit.'
+                        );
+                        setIsSaving(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
                   >
-                    Confirm Delete All Logs
+                    {isSaving ? 'Deleting...' : 'Confirm Delete All Logs'}
                   </button>
                 </div>
               )}
             </div>
+          )}
+
+          {saveError && (
+            <p
+              role="alert"
+              className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+            >
+              {saveError}
+            </p>
           )}
         </div>
 
@@ -526,17 +652,19 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
         >
           <button
             type="button"
+            disabled={isSaving}
             onClick={onClose}
-            className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+            className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
             style={{ color: theme.textPrimary }}
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
+            disabled={isSaving}
+            className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
           >
-            {isNew ? 'Create Habit' : 'Save Changes'}
+            {isSaving ? 'Saving...' : isNew ? 'Create Habit' : 'Save Changes'}
           </button>
         </div>
       </form>

@@ -17,7 +17,7 @@ interface DayDetailSheetProps {
   vaultFreezes: number;
   onSave: (count: number, notes: string | null) => Promise<void> | void;
   onDelete: () => Promise<void> | void;
-  onFreezeDate: (dateString: string) => void;
+  onFreezeDate: (dateString: string) => Promise<void> | void;
   onOpenHabitSettings: () => void;
   onClose: () => void;
 }
@@ -42,12 +42,24 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
   const [text, setText] = useState(parsed.text);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const tAccent = tracker.accentColor || theme.primary;
 
-  const handleSave = () => {
-    onSave(count, formatNotesWithMood(mood, text));
-    onClose();
+  const handleSave = async () => {
+    if (isSaving || isDeleting) return;
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await onSave(count, formatNotesWithMood(mood, text));
+      onClose();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Unable to save entry to IndexedDB.'
+      );
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -144,8 +156,20 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
               </span>
             </div>
             <button
-              disabled={vaultFreezes <= 0}
-              onClick={() => onFreezeDate(dateString)}
+              disabled={vaultFreezes <= 0 || isSaving || isDeleting}
+              onClick={async () => {
+                setSaveError(null);
+                setIsSaving(true);
+                try {
+                  await onFreezeDate(dateString);
+                } catch (err) {
+                  setSaveError(
+                    err instanceof Error ? err.message : 'Unable to apply streak freeze.'
+                  );
+                } finally {
+                  setIsSaving(false);
+                }
+              }}
               className="rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
               style={{ backgroundColor: '#0284C7', color: '#FFFFFF' }}
             >
@@ -198,14 +222,24 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
           />
         </div>
 
+        {saveError && (
+          <p
+            role="alert"
+            className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+          >
+            {saveError}
+          </p>
+        )}
+
         {/* Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           {entry ? (
             !confirmDelete ? (
               <button
                 type="button"
+                disabled={isSaving || isDeleting}
                 onClick={() => setConfirmDelete(true)}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold text-red-500 glass-subtle disabled:opacity-50"
               >
                 <Trash2 className="h-4 w-4" />
                 <span>Delete Entry</span>
@@ -225,11 +259,15 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
                   type="button"
                   disabled={isDeleting}
                   onClick={async () => {
+                    setSaveError(null);
                     setIsDeleting(true);
                     try {
                       await onDelete();
                       onClose();
-                    } catch {
+                    } catch (err) {
+                      setSaveError(
+                        err instanceof Error ? err.message : 'Unable to delete entry.'
+                      );
                       setIsDeleting(false);
                       setConfirmDelete(false);
                     }
@@ -247,16 +285,18 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={onClose}
-              className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+              disabled={isSaving || isDeleting}
+              className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
               style={{ color: theme.textPrimary }}
             >
               Cancel
             </button>
             <button
-              onClick={handleSave}
-              className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
+              onClick={() => void handleSave()}
+              disabled={isSaving || isDeleting}
+              className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
             >
-              Save Log
+              {isSaving ? 'Saving...' : 'Save Log'}
             </button>
           </div>
         </div>

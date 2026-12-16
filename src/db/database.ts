@@ -1,6 +1,7 @@
 import Dexie, { Table } from 'dexie';
 import {
   BackupPayload,
+  FocusSessionState,
   HabitEntry,
   LocalSnapshot,
   ParsedBackupPreview,
@@ -143,6 +144,92 @@ function notifyLocalMutation(): void {
       // keep listener errors isolated
     }
   }
+}
+
+export function formatDatabaseError(err: unknown, fallback: string): Error {
+  const name =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name ?? '')
+      : '';
+  const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+  const lower = `${name} ${rawMsg}`.toLowerCase();
+
+  if (name === 'QuotaExceededError' || lower.includes('quota')) {
+    return new Error(
+      'Browser storage is full. Export a backup and remove unused snapshots or data, then try again.'
+    );
+  }
+  if (name === 'DatabaseClosedError' || lower.includes('databaseclosed')) {
+    return new Error(
+      'Local database connection closed unexpectedly. Reload Etcha to reconnect safely.'
+    );
+  }
+  if (name === 'AbortError' || lower.includes('transaction was aborted')) {
+    return new Error(
+      'Storage write was interrupted before completing. Previous saved data was preserved.'
+    );
+  }
+  if (
+    name === 'SecurityError' ||
+    name === 'InvalidStateError' ||
+    lower.includes('indexeddb') && lower.includes('denied')
+  ) {
+    return new Error(
+      'Browser storage is blocked or unavailable in this context (for example, strict private mode).'
+    );
+  }
+  if (err instanceof Error && err.message) {
+    return err;
+  }
+  return new Error(fallback);
+}
+
+function validateEntryKey(trackerId: string, dateString: string): void {
+  if (!trackerId || !trackerId.trim()) {
+    throw new Error('Cannot save entry without a valid habit ID.');
+  }
+  if (!isValidDateKey(dateString)) {
+    throw new Error(`Invalid entry date "${dateString}".`);
+  }
+}
+
+function normalizeTrackerForWrite(tracker: Tracker, now: number, deviceId: string): Tracker {
+  const title = (tracker.title ?? '').trim().slice(0, 200);
+  if (!title) {
+    throw new Error('Habit title cannot be empty.');
+  }
+  const id = (tracker.id ?? '').trim();
+  if (!id) {
+    throw new Error('Habit ID cannot be empty.');
+  }
+  const reminderTime = /^\d{2}:\d{2}$/.test(tracker.reminderTime || '')
+    ? tracker.reminderTime
+    : '21:00';
+  return {
+    ...tracker,
+    id,
+    title,
+    icon: (tracker.icon ?? '').trim().slice(0, 32) || '✨',
+    sortOrder:
+      Number.isFinite(tracker.sortOrder) && tracker.sortOrder >= 0
+        ? Math.floor(tracker.sortOrder)
+        : 0,
+    targetCount:
+      Number.isFinite(tracker.targetCount) && tracker.targetCount >= 1
+        ? Math.min(1000, Math.floor(tracker.targetCount))
+        : 1,
+    weeklyTarget: Number.isFinite(tracker.weeklyTarget)
+      ? Math.max(0, Math.min(7, Math.floor(tracker.weeklyTarget)))
+      : 7,
+    defaultFocusMinutes: Number.isFinite(tracker.defaultFocusMinutes)
+      ? Math.max(5, Math.min(180, Math.floor(tracker.defaultFocusMinutes)))
+      : 25,
+    reminderEnabled: Boolean(tracker.reminderEnabled),
+    reminderTime,
+    isArchived: Boolean(tracker.isArchived),
+    updatedAt: now,
+    deviceId,
+  };
 }
 
 export async function getOrCreateDeviceIdInsideTx(): Promise<string> {
@@ -434,19 +521,23 @@ export async function setPreference<K extends keyof PreferencesMap>(
   value: PreferencesMap[K]
 ): Promise<void> {
   const stringValue = String(value);
-  await db.transaction(
-    'rw',
-    db.preferences,
-    db.syncQueue,
-    db.tombstones,
-    async () => {
-      await db.preferences.put({ key, value: stringValue });
-      if (SYNCABLE_PREFERENCE_KEYS.has(key)) {
-        const deviceId = await getOrCreateDeviceIdInsideTx();
-        await enqueueSyncMutationInsideTx('preference', key, 'upsert', Date.now(), deviceId);
+  try {
+    await db.transaction(
+      'rw',
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        await db.preferences.put({ key, value: stringValue });
+        if (SYNCABLE_PREFERENCE_KEYS.has(key)) {
+          const deviceId = await getOrCreateDeviceIdInsideTx();
+          await enqueueSyncMutationInsideTx('preference', key, 'upsert', Date.now(), deviceId);
+        }
       }
-    }
-  );
+    );
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save preference.');
+  }
   if (SYNCABLE_PREFERENCE_KEYS.has(key)) {
     notifyLocalMutation();
   }
@@ -455,31 +546,48 @@ export async function setPreference<K extends keyof PreferencesMap>(
 export async function setPreferencesBulk(
   updates: Partial<PreferencesMap>
 ): Promise<void> {
-  const rows = Object.entries(updates).map(([key, value]) => ({
-    key,
-    value: String(value ?? ''),
-  }));
+  const rows = Object.entries(updates)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => ({
+      key,
+      value: String(value),
+    }));
+  if (rows.length === 0) return;
+
   let touchedSyncable = false;
-  await db.transaction(
-    'rw',
-    db.preferences,
-    db.syncQueue,
-    db.tombstones,
-    async () => {
-      await db.preferences.bulkPut(rows);
-      const deviceId = await getOrCreateDeviceIdInsideTx();
-      const now = Date.now();
-      for (const row of rows) {
-        if (SYNCABLE_PREFERENCE_KEYS.has(row.key)) {
-          touchedSyncable = true;
-          await enqueueSyncMutationInsideTx('preference', row.key, 'upsert', now, deviceId);
+  try {
+    await db.transaction(
+      'rw',
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        await db.preferences.bulkPut(rows);
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        const now = Date.now();
+        for (const row of rows) {
+          if (SYNCABLE_PREFERENCE_KEYS.has(row.key)) {
+            touchedSyncable = true;
+            await enqueueSyncMutationInsideTx('preference', row.key, 'upsert', now, deviceId);
+          }
         }
       }
-    }
-  );
+    );
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save preferences.');
+  }
   if (touchedSyncable) {
     notifyLocalMutation();
   }
+}
+
+export async function persistFocusSessionState(
+  session: FocusSessionState | null
+): Promise<void> {
+  return setPreference(
+    'active_focus_session_json',
+    session ? JSON.stringify(session) : ''
+  );
 }
 
 // Serialized mutation queue ensures concurrent check-ins, journal edits, deletions,
@@ -547,32 +655,41 @@ export async function upsertHabitEntry(
   count: number,
   notes: string | null
 ): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const existing = await db.entries
-          .where('[trackerId+dateString]')
-          .equals([trackerId, dateString])
-          .first();
-        const entry = await upsertEntryInsideTx(
-          trackerId,
-          dateString,
-          count,
-          notes,
-          existing
-        );
-        const entries = await db.entries.toArray();
-        return { entry, entries };
-      }
-    )
-  );
-  notifyLocalMutation();
-  return result;
+  validateEntryKey(trackerId, dateString);
+  if (!Number.isFinite(count) || count < 0) {
+    throw new Error('Check-in count must be zero or a positive number.');
+  }
+  const safeCount = Math.min(10000, Math.floor(count));
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const entry = await upsertEntryInsideTx(
+            trackerId,
+            dateString,
+            safeCount,
+            notes,
+            existing
+          );
+          const entries = await db.entries.toArray();
+          return { entry, entries };
+        }
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save habit entry.');
+  }
 }
 
 export async function quickCheckInEntry(
@@ -584,42 +701,47 @@ export async function quickCheckInEntry(
   prevEntry: HabitEntry | null;
   entries: HabitEntry[];
 }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const existing = await db.entries
-          .where('[trackerId+dateString]')
-          .equals([trackerId, dateString])
-          .first();
-        const prevEntry: HabitEntry | null = existing ? { ...existing } : null;
-        const nextCount = (existing?.count ?? 0) + 1;
-        let nextNotes = existing?.notes ?? null;
-        if (moodOverride !== undefined && moodOverride !== null) {
-          const parsed = parseMoodFromNotes(existing?.notes);
-          nextNotes = formatNotesWithMood(moodOverride, parsed.text);
+  validateEntryKey(trackerId, dateString);
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const prevEntry: HabitEntry | null = existing ? { ...existing } : null;
+          const nextCount = Math.min(10000, (existing?.count ?? 0) + 1);
+          let nextNotes = existing?.notes ?? null;
+          if (moodOverride !== undefined && moodOverride !== null) {
+            const parsed = parseMoodFromNotes(existing?.notes);
+            nextNotes = formatNotesWithMood(moodOverride, parsed.text);
+          }
+          const saved = await upsertEntryInsideTx(
+            trackerId,
+            dateString,
+            nextCount,
+            nextNotes,
+            existing
+          );
+          if (!saved) {
+            throw new Error('Failed to persist check-in entry.');
+          }
+          const entries = await db.entries.toArray();
+          return { entry: saved, prevEntry, entries };
         }
-        const saved = await upsertEntryInsideTx(
-          trackerId,
-          dateString,
-          nextCount,
-          nextNotes,
-          existing
-        );
-        if (!saved) {
-          throw new Error('Failed to persist check-in entry.');
-        }
-        const entries = await db.entries.toArray();
-        return { entry: saved, prevEntry, entries };
-      }
-    )
-  );
-  notifyLocalMutation();
-  return result;
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to record check-in.');
+  }
 }
 
 export async function undoEntryMutation(
@@ -627,59 +749,64 @@ export async function undoEntryMutation(
   dateString: string,
   prevEntry: HabitEntry | null
 ): Promise<{ restoredEntry: HabitEntry | null; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const current = await db.entries
-          .where('[trackerId+dateString]')
-          .equals([trackerId, dateString])
-          .first();
-        const deviceId = await getOrCreateDeviceIdInsideTx();
-        const now = Date.now();
-        const entityId = `${trackerId}__${dateString}`;
+  validateEntryKey(trackerId, dateString);
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const current = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const deviceId = await getOrCreateDeviceIdInsideTx();
+          const now = Date.now();
+          const entityId = `${trackerId}__${dateString}`;
 
-        let restoredEntry: HabitEntry | null = null;
-        if (!prevEntry) {
-          if (current?.id !== undefined) {
-            await db.entries.delete(current.id);
-            await enqueueSyncMutationInsideTx('entry', entityId, 'delete', now, deviceId);
+          let restoredEntry: HabitEntry | null = null;
+          if (!prevEntry) {
+            if (current?.id !== undefined) {
+              await db.entries.delete(current.id);
+              await enqueueSyncMutationInsideTx('entry', entityId, 'delete', now, deviceId);
+            }
+          } else if (current?.id !== undefined) {
+            restoredEntry = {
+              ...prevEntry,
+              id: current.id,
+              updatedAt: now,
+              deviceId,
+            };
+            await db.entries.put(restoredEntry);
+            await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
+          } else {
+            const toAdd: HabitEntry = {
+              trackerId: prevEntry.trackerId,
+              dateString: prevEntry.dateString,
+              count: prevEntry.count,
+              timestamp: prevEntry.timestamp,
+              notes: prevEntry.notes,
+              updatedAt: now,
+              deviceId,
+            };
+            const id = await db.entries.add(toAdd);
+            restoredEntry = { ...toAdd, id };
+            await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
           }
-        } else if (current?.id !== undefined) {
-          restoredEntry = {
-            ...prevEntry,
-            id: current.id,
-            updatedAt: now,
-            deviceId,
-          };
-          await db.entries.put(restoredEntry);
-          await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
-        } else {
-          const toAdd: HabitEntry = {
-            trackerId: prevEntry.trackerId,
-            dateString: prevEntry.dateString,
-            count: prevEntry.count,
-            timestamp: prevEntry.timestamp,
-            notes: prevEntry.notes,
-            updatedAt: now,
-            deviceId,
-          };
-          const id = await db.entries.add(toAdd);
-          restoredEntry = { ...toAdd, id };
-          await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
-        }
 
-        const entries = await db.entries.toArray();
-        return { restoredEntry, entries };
-      }
-    )
-  );
-  notifyLocalMutation();
-  return result;
+          const entries = await db.entries.toArray();
+          return { restoredEntry, entries };
+        }
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to undo check-in.');
+  }
 }
 
 export async function saveJournalEntry(
@@ -687,33 +814,38 @@ export async function saveJournalEntry(
   dateString: string,
   notes: string | null
 ): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const existing = await db.entries
-          .where('[trackerId+dateString]')
-          .equals([trackerId, dateString])
-          .first();
-        const preservedCount = existing?.count ?? 0;
-        const entry = await upsertEntryInsideTx(
-          trackerId,
-          dateString,
-          preservedCount,
-          notes,
-          existing
-        );
-        const entries = await db.entries.toArray();
-        return { entry, entries };
-      }
-    )
-  );
-  notifyLocalMutation();
-  return result;
+  validateEntryKey(trackerId, dateString);
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const preservedCount = existing?.count ?? 0;
+          const entry = await upsertEntryInsideTx(
+            trackerId,
+            dateString,
+            preservedCount,
+            notes,
+            existing
+          );
+          const entries = await db.entries.toArray();
+          return { entry, entries };
+        }
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save journal entry.');
+  }
 }
 
 export async function toggleEntryMood(
@@ -721,35 +853,40 @@ export async function toggleEntryMood(
   dateString: string,
   emoji: string
 ): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const existing = await db.entries
-          .where('[trackerId+dateString]')
-          .equals([trackerId, dateString])
-          .first();
-        const parsed = parseMoodFromNotes(existing?.notes);
-        const nextMood = parsed.mood === emoji ? null : emoji;
-        const nextNotes = formatNotesWithMood(nextMood, parsed.text);
-        const entry = await upsertEntryInsideTx(
-          trackerId,
-          dateString,
-          existing?.count ?? 0,
-          nextNotes,
-          existing
-        );
-        const entries = await db.entries.toArray();
-        return { entry, entries };
-      }
-    )
-  );
-  notifyLocalMutation();
-  return result;
+  validateEntryKey(trackerId, dateString);
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const parsed = parseMoodFromNotes(existing?.notes);
+          const nextMood = parsed.mood === emoji ? null : emoji;
+          const nextNotes = formatNotesWithMood(nextMood, parsed.text);
+          const entry = await upsertEntryInsideTx(
+            trackerId,
+            dateString,
+            existing?.count ?? 0,
+            nextNotes,
+            existing
+          );
+          const entries = await db.entries.toArray();
+          return { entry, entries };
+        }
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to update mood tag.');
+  }
 }
 
 export async function recordFocusCompletionEntry(
@@ -757,172 +894,251 @@ export async function recordFocusCompletionEntry(
   dateString: string,
   minutes: number
 ): Promise<{ entry: HabitEntry; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const existing = await db.entries
-          .where('[trackerId+dateString]')
-          .equals([trackerId, dateString])
-          .first();
-        const parsed = parseMoodFromNotes(existing?.notes);
-        const appendedText = parsed.text
-          ? `${parsed.text}\nFocused ${minutes}m`
-          : `Completed ${minutes}m focus session`;
-        const nextNotes = formatNotesWithMood(parsed.mood ?? '🎯', appendedText);
-        const saved = await upsertEntryInsideTx(
-          trackerId,
-          dateString,
-          (existing?.count ?? 0) + 1,
-          nextNotes,
-          existing
-        );
-        if (!saved) {
-          throw new Error('Failed to persist focus completion entry.');
+  validateEntryKey(trackerId, dateString);
+  const safeMinutes = Math.max(1, Math.round(Number.isFinite(minutes) ? minutes : 1));
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const parsed = parseMoodFromNotes(existing?.notes);
+          const appendedText = parsed.text
+            ? `${parsed.text}\nFocused ${safeMinutes}m`
+            : `Completed ${safeMinutes}m focus session`;
+          const nextNotes = formatNotesWithMood(parsed.mood ?? '🎯', appendedText);
+          const saved = await upsertEntryInsideTx(
+            trackerId,
+            dateString,
+            (existing?.count ?? 0) + 1,
+            nextNotes,
+            existing
+          );
+          if (!saved) {
+            throw new Error('Failed to persist focus completion entry.');
+          }
+          const entries = await db.entries.toArray();
+          return { entry: saved, entries };
         }
-        const entries = await db.entries.toArray();
-        return { entry: saved, entries };
-      }
-    )
-  );
-  notifyLocalMutation();
-  return result;
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to record focus completion.');
+  }
+}
+
+export async function completeFocusSessionAtomically(params: {
+  trackerId: string;
+  dateString: string;
+  minutes: number;
+  completionCount?: number;
+  nextSession: FocusSessionState;
+}): Promise<{ entry: HabitEntry | null; entries: HabitEntry[] }> {
+  const { trackerId, dateString, minutes, completionCount = 1, nextSession } = params;
+  validateEntryKey(trackerId, dateString);
+  const safeMinutes = Math.max(1, Math.round(Number.isFinite(minutes) ? minutes : 1));
+  const safeIncrement = Math.max(1, Math.floor(completionCount));
+
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        [db.trackers, db.entries, db.preferences, db.syncQueue, db.tombstones],
+        async () => {
+          const trackerExists = await db.trackers.get(trackerId);
+          let saved: HabitEntry | null = null;
+          if (trackerExists) {
+            const existing = await db.entries
+              .where('[trackerId+dateString]')
+              .equals([trackerId, dateString])
+              .first();
+            const parsed = parseMoodFromNotes(existing?.notes);
+            const focusNote =
+              safeIncrement > 1
+                ? `Completed ${safeIncrement}× ${safeMinutes}m focus sessions`
+                : parsed.text
+                ? `Focused ${safeMinutes}m`
+                : `Completed ${safeMinutes}m focus session`;
+            const appendedText = parsed.text ? `${parsed.text}\n${focusNote}` : focusNote;
+            const nextNotes = formatNotesWithMood(parsed.mood ?? '🎯', appendedText);
+            saved = await upsertEntryInsideTx(
+              trackerId,
+              dateString,
+              (existing?.count ?? 0) + safeIncrement,
+              nextNotes,
+              existing
+            );
+          }
+
+          await db.preferences.put({
+            key: 'active_focus_session_json',
+            value: JSON.stringify(nextSession),
+          });
+
+          const entries = await db.entries.toArray();
+          return { entry: saved, entries };
+        }
+      )
+    );
+    if (result.entry) {
+      notifyLocalMutation();
+    }
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save completed focus session.');
+  }
 }
 
 export async function deleteHabitEntry(
   entryId: number
 ): Promise<{ deleted: boolean; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries.get(entryId);
+          if (!existing) {
+            return { deleted: false, entries: await db.entries.toArray() };
+          }
+          const deviceId = await getOrCreateDeviceIdInsideTx();
+          const now = Date.now();
+          await db.entries.delete(entryId);
+          await enqueueSyncMutationInsideTx(
+            'entry',
+            `${existing.trackerId}__${existing.dateString}`,
+            'delete',
+            now,
+            deviceId
+          );
+          const entries = await db.entries.toArray();
+          return { deleted: true, entries };
+        }
+      )
+    );
+    if (result.deleted) notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to delete log entry.');
+  }
+}
+
+export async function saveTrackerRecord(tracker: Tracker): Promise<Tracker[]> {
+  try {
+    const trackers = await db.transaction(
       'rw',
-      db.entries,
+      db.trackers,
       db.preferences,
       db.syncQueue,
       db.tombstones,
       async () => {
-        const existing = await db.entries.get(entryId);
-        if (!existing) {
-          return { deleted: false, entries: await db.entries.toArray() };
-        }
         const deviceId = await getOrCreateDeviceIdInsideTx();
         const now = Date.now();
-        await db.entries.delete(entryId);
-        await enqueueSyncMutationInsideTx(
-          'entry',
-          `${existing.trackerId}__${existing.dateString}`,
-          'delete',
-          now,
-          deviceId
-        );
-        const entries = await db.entries.toArray();
-        return { deleted: true, entries };
+        const stamped = normalizeTrackerForWrite(tracker, now, deviceId);
+        await db.trackers.put(stamped);
+        await enqueueSyncMutationInsideTx('tracker', stamped.id, 'upsert', now, deviceId);
+        return db.trackers.orderBy('sortOrder').toArray();
       }
-    )
-  );
-  if (result.deleted) notifyLocalMutation();
-  return result;
-}
-
-export async function saveTrackerRecord(tracker: Tracker): Promise<Tracker[]> {
-  const trackers = await db.transaction(
-    'rw',
-    db.trackers,
-    db.preferences,
-    db.syncQueue,
-    db.tombstones,
-    async () => {
-      const deviceId = await getOrCreateDeviceIdInsideTx();
-      const now = Date.now();
-      const stamped: Tracker = {
-        ...tracker,
-        updatedAt: now,
-        deviceId,
-      };
-      await db.trackers.put(stamped);
-      await enqueueSyncMutationInsideTx('tracker', stamped.id, 'upsert', now, deviceId);
-      return db.trackers.orderBy('sortOrder').toArray();
-    }
-  );
-  notifyLocalMutation();
-  return trackers;
+    );
+    notifyLocalMutation();
+    return trackers;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save habit.');
+  }
 }
 
 export async function saveTrackersBulk(items: Tracker[]): Promise<Tracker[]> {
-  const trackers = await db.transaction(
-    'rw',
-    db.trackers,
-    db.preferences,
-    db.syncQueue,
-    db.tombstones,
-    async () => {
-      const deviceId = await getOrCreateDeviceIdInsideTx();
-      const now = Date.now();
-      const stamped = items.map((t) => ({
-        ...t,
-        updatedAt: now,
-        deviceId,
-      }));
-      await db.trackers.bulkPut(stamped);
-      for (const t of stamped) {
-        await enqueueSyncMutationInsideTx('tracker', t.id, 'upsert', now, deviceId);
+  if (items.length === 0) {
+    return db.trackers.orderBy('sortOrder').toArray();
+  }
+  try {
+    const trackers = await db.transaction(
+      'rw',
+      db.trackers,
+      db.preferences,
+      db.syncQueue,
+      db.tombstones,
+      async () => {
+        const deviceId = await getOrCreateDeviceIdInsideTx();
+        const now = Date.now();
+        const stamped = items.map((t) => normalizeTrackerForWrite(t, now, deviceId));
+        await db.trackers.bulkPut(stamped);
+        for (const t of stamped) {
+          await enqueueSyncMutationInsideTx('tracker', t.id, 'upsert', now, deviceId);
+        }
+        return db.trackers.orderBy('sortOrder').toArray();
       }
-      return db.trackers.orderBy('sortOrder').toArray();
-    }
-  );
-  notifyLocalMutation();
-  return trackers;
+    );
+    notifyLocalMutation();
+    return trackers;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save habits.');
+  }
 }
 
 export async function deleteTrackerAndEntries(
   trackerId: string
 ): Promise<{ deleted: boolean; trackers: Tracker[]; entries: HabitEntry[] }> {
-  const result = await serializeEntryMutation(() =>
-    db.transaction(
-      'rw',
-      db.trackers,
-      db.entries,
-      db.preferences,
-      db.syncQueue,
-      db.tombstones,
-      async () => {
-        const existing = await db.trackers.get(trackerId);
-        if (!existing) {
-          return {
-            deleted: false,
-            trackers: await db.trackers.orderBy('sortOrder').toArray(),
-            entries: await db.entries.toArray(),
-          };
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.trackers,
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.trackers.get(trackerId);
+          if (!existing) {
+            return {
+              deleted: false,
+              trackers: await db.trackers.orderBy('sortOrder').toArray(),
+              entries: await db.entries.toArray(),
+            };
+          }
+          const deviceId = await getOrCreateDeviceIdInsideTx();
+          const now = Date.now();
+          const ownedEntries = await db.entries
+            .where('trackerId')
+            .equals(trackerId)
+            .toArray();
+          await db.entries.where('trackerId').equals(trackerId).delete();
+          await db.trackers.delete(trackerId);
+          await enqueueSyncMutationInsideTx('tracker', trackerId, 'delete', now, deviceId);
+          for (const e of ownedEntries) {
+            await enqueueSyncMutationInsideTx(
+              'entry',
+              `${e.trackerId}__${e.dateString}`,
+              'delete',
+              now,
+              deviceId
+            );
+          }
+          const trackers = await db.trackers.orderBy('sortOrder').toArray();
+          const entries = await db.entries.toArray();
+          return { deleted: true, trackers, entries };
         }
-        const deviceId = await getOrCreateDeviceIdInsideTx();
-        const now = Date.now();
-        const ownedEntries = await db.entries
-          .where('trackerId')
-          .equals(trackerId)
-          .toArray();
-        await db.entries.where('trackerId').equals(trackerId).delete();
-        await db.trackers.delete(trackerId);
-        await enqueueSyncMutationInsideTx('tracker', trackerId, 'delete', now, deviceId);
-        for (const e of ownedEntries) {
-          await enqueueSyncMutationInsideTx(
-            'entry',
-            `${e.trackerId}__${e.dateString}`,
-            'delete',
-            now,
-            deviceId
-          );
-        }
-        const trackers = await db.trackers.orderBy('sortOrder').toArray();
-        const entries = await db.entries.toArray();
-        return { deleted: true, trackers, entries };
-      }
-    )
-  );
-  if (result.deleted) notifyLocalMutation();
-  return result;
+      )
+    );
+    if (result.deleted) notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to delete habit and its history.');
+  }
 }
 
 export interface UndoMutationRecord {
@@ -2127,20 +2343,28 @@ export async function clearLocalAccountDataForSwitch(
 }
 
 export async function createLocalSnapshot(name: string): Promise<LocalSnapshot> {
-  const payload = await buildBackupPayload();
-  const snapshot: LocalSnapshot = {
-    name: name.trim() || `Snapshot ${new Date().toLocaleString()}`,
-    createdAt: Date.now(),
-    trackerCount: payload.trackers.length,
-    entryCount: payload.entries.length,
-    payloadJson: JSON.stringify(payload),
-  };
-  const id = await db.snapshots.add(snapshot);
-  return { ...snapshot, id };
+  try {
+    const payload = await buildBackupPayload();
+    const snapshot: LocalSnapshot = {
+      name: name.trim() || `Snapshot ${new Date().toLocaleString()}`,
+      createdAt: Date.now(),
+      trackerCount: payload.trackers.length,
+      entryCount: payload.entries.length,
+      payloadJson: JSON.stringify(payload),
+    };
+    const id = await db.snapshots.add(snapshot);
+    return { ...snapshot, id };
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to save browser snapshot.');
+  }
 }
 
 export async function deleteLocalSnapshot(id: number): Promise<void> {
-  await db.snapshots.delete(id);
+  try {
+    await db.snapshots.delete(id);
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to delete browser snapshot.');
+  }
 }
 
 export function buildCsvExport(

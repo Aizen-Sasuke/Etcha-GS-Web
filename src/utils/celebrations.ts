@@ -26,16 +26,46 @@ export function playFocusChime(): void {
   }
 }
 
-export function triggerNotification(title: string, body: string): void {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
+export type NotificationPermissionState = NotificationPermission | 'unsupported';
+
+export function getNotificationPermissionStatus(): NotificationPermissionState {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
+
+export async function requestNotificationPermissionSafe(): Promise<NotificationPermissionState> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  if (Notification.permission === 'granted' || Notification.permission === 'denied') {
+    return Notification.permission;
+  }
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission ?? 'denied';
+  }
+}
+
+export function triggerNotification(
+  title: string,
+  body: string,
+  tag?: string
+): boolean {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission === 'granted') {
     try {
       new Notification(title, {
         body,
         icon: `${import.meta.env.BASE_URL}pwa-192x192.png`,
+        ...(tag ? { tag } : {}),
       });
+      return true;
     } catch {
-      // Ignore notification construction failure in restricted contexts
+      return false;
     }
   }
+  return false;
 }

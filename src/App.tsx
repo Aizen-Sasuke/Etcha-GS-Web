@@ -18,6 +18,7 @@ import {
   UndoMutationRecord,
   applyBackupImport,
   clearDemoData,
+  completeFocusSessionAtomically,
   createCheckInUndoCoordinator,
   createLocalSnapshot,
   db,
@@ -26,7 +27,7 @@ import {
   deleteTrackerAndEntries,
   initializeDatabase,
   parseBackupJson,
-  recordFocusCompletionEntry,
+  persistFocusSessionState,
   reloadDemoHabit,
   saveJournalEntry,
   saveTrackerRecord,
@@ -64,25 +65,23 @@ import {
   PastLogModal,
   VacationModeModal,
 } from './components/modals/UtilityModals';
+import { getEffectiveTodayDate } from './utils/habits';
 import {
-  getEffectiveTodayDate,
-  pad2,
-} from './utils/habits';
-import { playFocusChime, triggerNotification } from './utils/celebrations';
+  playFocusChime,
+  requestNotificationPermissionSafe,
+  triggerNotification,
+} from './utils/celebrations';
+import {
+  advanceFocusSession,
+  createDefaultFocusSession,
+  formatFocusDisplay,
+  normalizeFocusSession,
+} from './utils/focusTimer';
+import {
+  evaluateDueReminders,
+  pruneFiredReminderKeys,
+} from './utils/reminders';
 import { decodeSyncInput, SYNC_HASH_PREFIX } from './utils/syncLink';
-
-function defaultFocusSession(trackerId: string): FocusSessionState {
-  return {
-    trackerId,
-    mode: 'pomodoro',
-    phase: 'focus',
-    isRunning: false,
-    durationSeconds: 25 * 60,
-    elapsedSeconds: 0,
-    lastTickAt: Date.now(),
-    completedCycles: 0,
-  };
-}
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -125,8 +124,16 @@ export default function App() {
 
   // Focus Session State
   const [focusSession, setFocusSession] = useState<FocusSessionState>(() =>
-    defaultFocusSession('sample_mindful')
+    createDefaultFocusSession('sample_mindful')
   );
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const trackersRef = useRef(trackers);
+  trackersRef.current = trackers;
+  const focusSessionRef = useRef(focusSession);
+  focusSessionRef.current = focusSession;
+  const focusSyncInFlightRef = useRef(false);
+  const lastFocusCheckpointSecRef = useRef(-1);
 
   const reportDbError = useCallback((err: unknown, fallback: string) => {
     const message = err instanceof Error && err.message ? err.message : fallback;
@@ -138,6 +145,8 @@ export default function App() {
     setTrackers(data.trackers);
     setEntries(data.entries);
     setPrefs(data.preferences);
+    prefsRef.current = data.preferences;
+    trackersRef.current = data.trackers;
     setSnapshots(data.snapshots);
     return data;
   }, []);
@@ -148,30 +157,65 @@ export default function App() {
     const unsubSync = cloudSyncManager.subscribe(setSyncStatus);
 
     void reloadFromDb()
-      .then((data) => {
+      .then(async (data) => {
+        const fallbackTrackerId =
+          data.preferences.selected_tracker_id ||
+          data.trackers.find((t) => !t.isArchived)?.id ||
+          data.trackers[0]?.id ||
+          'sample_mindful';
         if (data.preferences.active_focus_session_json) {
           try {
-            const parsed = JSON.parse(
-              data.preferences.active_focus_session_json
-            ) as FocusSessionState;
-            if (parsed && typeof parsed.elapsedSeconds === 'number') {
-              let elapsed = parsed.elapsedSeconds;
-              if (parsed.isRunning && parsed.lastTickAt) {
-                const deltaSec = Math.max(
-                  0,
-                  Math.floor((Date.now() - parsed.lastTickAt) / 1000)
-                );
-                elapsed += deltaSec;
-              }
-              setFocusSession({
-                ...parsed,
-                elapsedSeconds: elapsed,
-                lastTickAt: Date.now(),
+            const raw = JSON.parse(data.preferences.active_focus_session_json);
+            const nowMs = Date.now();
+            const normalized = normalizeFocusSession(raw, fallbackTrackerId, nowMs);
+            const res = advanceFocusSession(normalized, nowMs);
+
+            if (res.completions.length > 0) {
+              const totalMinutes = res.completions.reduce((sum, c) => sum + c.minutes, 0);
+              const rollover = parseInt(data.preferences.day_rollover_hour || '0', 10) || 0;
+              const todayStr = getEffectiveTodayDate(rollover);
+              const persisted = await completeFocusSessionAtomically({
+                trackerId: normalized.trackerId,
+                dateString: todayStr,
+                minutes: totalMinutes,
+                completionCount: res.completions.length,
+                nextSession: res.nextSession,
               });
+              setEntries(persisted.entries);
+              focusSessionRef.current = res.nextSession;
+              setFocusSession(res.nextSession);
+              lastFocusCheckpointSecRef.current = res.nextSession.elapsedSeconds;
+              playFocusChime();
+              triggerNotification(
+                res.nextSession.mode === 'pomodoro' && res.nextSession.phase === 'break'
+                  ? 'Focus Phase Complete!'
+                  : 'Focus Countdown Complete!',
+                'Recovered and logged your completed focus session.',
+                `etcha-focus-recover-${nowMs}`
+              );
+            } else {
+              focusSessionRef.current = res.nextSession;
+              setFocusSession(res.nextSession);
+              lastFocusCheckpointSecRef.current = res.nextSession.elapsedSeconds;
+              if (res.breakCompleted) {
+                void persistFocusSessionState(res.nextSession).catch(() => {});
+                playFocusChime();
+                triggerNotification(
+                  'Break Complete!',
+                  'Ready for your next focus cycle.',
+                  `etcha-break-recover-${nowMs}`
+                );
+              } else if (res.didAdvance) {
+                void persistFocusSessionState(res.nextSession).catch(() => {});
+              }
             }
           } catch {
             // ignore malformed saved session
           }
+        } else {
+          const initialSession = createDefaultFocusSession(fallbackTrackerId);
+          focusSessionRef.current = initialSession;
+          setFocusSession(initialSession);
         }
         cloudSyncManager.start();
         setReady(true);
@@ -211,23 +255,57 @@ export default function App() {
     })();
   }, []);
 
-  // Preference helper
+  // Preference helpers with safe rollback against stale refs
   const updatePref = useCallback(
     async <K extends keyof PreferencesMap>(key: K, value: PreferencesMap[K]) => {
-      let prevValue: PreferencesMap[K] | undefined;
-      setPrefs((prev) => {
-        prevValue = prev[key];
-        return { ...prev, [key]: value };
-      });
+      const prevValue = prefsRef.current[key];
+      prefsRef.current = { ...prefsRef.current, [key]: value };
+      setPrefs((prev) => ({ ...prev, [key]: value }));
       try {
         await setPreference(key, value);
         setDbError(null);
       } catch (err) {
-        if (prevValue !== undefined) {
-          const rollback = prevValue;
-          setPrefs((prev) => ({ ...prev, [key]: rollback }));
+        if (prefsRef.current[key] === value) {
+          prefsRef.current = { ...prefsRef.current, [key]: prevValue };
+          setPrefs((prev) => ({ ...prev, [key]: prevValue }));
         }
         reportDbError(err, 'Unable to save preference.');
+      }
+    },
+    [reportDbError]
+  );
+
+  const updatePrefsBulk = useCallback(
+    async (
+      updates: Partial<PreferencesMap>,
+      fallbackMessage: string,
+      rethrowOnError = false
+    ) => {
+      const prevSnapshot: Record<string, string> = {};
+      for (const k of Object.keys(updates) as (keyof PreferencesMap)[]) {
+        prevSnapshot[k] = prefsRef.current[k];
+      }
+      prefsRef.current = { ...prefsRef.current, ...updates };
+      setPrefs((prev) => ({ ...prev, ...updates }));
+      try {
+        await setPreferencesBulk(updates);
+        setDbError(null);
+      } catch (err) {
+        const rollback: Record<string, string> = {};
+        for (const k of Object.keys(updates) as (keyof PreferencesMap)[]) {
+          if (prefsRef.current[k] === updates[k]) {
+            rollback[k] = prevSnapshot[k];
+          }
+        }
+        if (Object.keys(rollback).length > 0) {
+          const rollbackPatch = rollback as Partial<PreferencesMap>;
+          prefsRef.current = { ...prefsRef.current, ...rollbackPatch };
+          setPrefs((prev) => ({ ...prev, ...rollbackPatch }));
+        }
+        reportDbError(err, fallbackMessage);
+        if (rethrowOnError) {
+          throw err;
+        }
       }
     },
     [reportDbError]
@@ -278,6 +356,7 @@ export default function App() {
         setDbError(null);
       } catch (err) {
         reportDbError(err, 'Unable to save habit entry.');
+        throw err;
       }
     },
     [reportDbError]
@@ -347,161 +426,234 @@ export default function App() {
     [prefs.day_rollover_hour, reportDbError, selectedTracker]
   );
 
-  // Focus Timer persistence & background tick
+  // Focus Timer persistence & wall-clock background sync
   const updateFocusSession = useCallback(
     (next: FocusSessionState) => {
+      focusSessionRef.current = next;
       setFocusSession(next);
-      void setPreference('active_focus_session_json', JSON.stringify(next)).catch(
-        (err) => reportDbError(err, 'Unable to persist focus timer state.')
+      lastFocusCheckpointSecRef.current = next.elapsedSeconds;
+      void persistFocusSessionState(next).catch((err) =>
+        reportDbError(err, 'Unable to persist focus timer state.')
       );
     },
     [reportDbError]
   );
 
   const handleCompleteFocusSession = useCallback(
-    async (trackerId: string, minutes: number) => {
-      const target = trackers.find((t) => t.id === trackerId);
-      if (!target) return;
-      const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+    async (
+      trackerId: string,
+      minutes: number,
+      nextSession: FocusSessionState
+    ) => {
+      const target = trackersRef.current.find((t) => t.id === trackerId);
+      const rollover = parseInt(prefsRef.current.day_rollover_hour || '0', 10) || 0;
       const todayStr = getEffectiveTodayDate(rollover);
       try {
-        checkInCoordinatorRef.current.invalidateForEntry(target.id, todayStr);
+        checkInCoordinatorRef.current.invalidateForEntry(trackerId, todayStr);
         setUndoState(checkInCoordinatorRef.current.getUndo());
-        const { entries: nextEntries } = await recordFocusCompletionEntry(
-          target.id,
-          todayStr,
-          minutes
-        );
+        const { entries: nextEntries } = await completeFocusSessionAtomically({
+          trackerId,
+          dateString: todayStr,
+          minutes,
+          completionCount: 1,
+          nextSession,
+        });
         setEntries(nextEntries);
+        focusSessionRef.current = nextSession;
+        setFocusSession(nextSession);
+        lastFocusCheckpointSecRef.current = nextSession.elapsedSeconds;
         setDbError(null);
-        triggerCelebration(target.accentColor);
+        if (target) {
+          triggerCelebration(target.accentColor);
+        }
       } catch (err) {
         reportDbError(err, 'Unable to log completed focus session.');
+        throw err;
       }
     },
-    [prefs.day_rollover_hour, reportDbError, trackers, triggerCelebration]
+    [reportDbError, triggerCelebration]
   );
 
-  // Keep latest callback ref for interval
-  const focusCompleteRef = useRef(handleCompleteFocusSession);
-  focusCompleteRef.current = handleCompleteFocusSession;
+  const syncRunningFocusSession = useCallback(async () => {
+    const cur = focusSessionRef.current;
+    if (!cur.isRunning || focusSyncInFlightRef.current) return;
+
+    const nowMs = Date.now();
+    const res = advanceFocusSession(cur, nowMs);
+
+    if (res.completions.length > 0) {
+      focusSyncInFlightRef.current = true;
+      focusSessionRef.current = res.nextSession;
+      setFocusSession(res.nextSession);
+      lastFocusCheckpointSecRef.current = res.nextSession.elapsedSeconds;
+      try {
+        const totalMinutes = res.completions.reduce((sum, c) => sum + c.minutes, 0);
+        const rollover = parseInt(prefsRef.current.day_rollover_hour || '0', 10) || 0;
+        const todayStr = getEffectiveTodayDate(rollover);
+        checkInCoordinatorRef.current.invalidateForEntry(cur.trackerId, todayStr);
+        setUndoState(checkInCoordinatorRef.current.getUndo());
+
+        const persisted = await completeFocusSessionAtomically({
+          trackerId: cur.trackerId,
+          dateString: todayStr,
+          minutes: totalMinutes,
+          completionCount: res.completions.length,
+          nextSession: res.nextSession,
+        });
+        setEntries(persisted.entries);
+        setDbError(null);
+        const target = trackersRef.current.find((t) => t.id === cur.trackerId);
+        if (target) {
+          triggerCelebration(target.accentColor);
+        }
+        playFocusChime();
+        triggerNotification(
+          cur.mode === 'pomodoro'
+            ? 'Focus Phase Complete!'
+            : 'Focus Countdown Complete!',
+          cur.mode === 'pomodoro' && res.nextSession.phase === 'break'
+            ? 'Logged your habit. Starting a 5-minute break.'
+            : 'Habit check-in logged.',
+          `etcha-focus-${nowMs}`
+        );
+      } catch (err) {
+        reportDbError(err, 'Unable to log completed focus session.');
+      } finally {
+        focusSyncInFlightRef.current = false;
+      }
+      return;
+    }
+
+    if (res.breakCompleted) {
+      focusSessionRef.current = res.nextSession;
+      setFocusSession(res.nextSession);
+      lastFocusCheckpointSecRef.current = res.nextSession.elapsedSeconds;
+      void persistFocusSessionState(res.nextSession).catch((err) =>
+        reportDbError(err, 'Unable to persist focus timer state.')
+      );
+      playFocusChime();
+      triggerNotification(
+        'Break Complete!',
+        'Ready for your next focus cycle.',
+        `etcha-break-${nowMs}`
+      );
+      return;
+    }
+
+    if (res.didAdvance) {
+      focusSessionRef.current = res.nextSession;
+      setFocusSession(res.nextSession);
+      if (
+        Math.floor(res.nextSession.elapsedSeconds / 5) !==
+        Math.floor(lastFocusCheckpointSecRef.current / 5)
+      ) {
+        lastFocusCheckpointSecRef.current = res.nextSession.elapsedSeconds;
+        void persistFocusSessionState(res.nextSession).catch((err) =>
+          reportDbError(err, 'Unable to persist focus timer state.')
+        );
+      }
+    }
+  }, [reportDbError, triggerCelebration]);
 
   useEffect(() => {
     if (!focusSession.isRunning) return;
     const timer = window.setInterval(() => {
-      setFocusSession((prev) => {
-        if (!prev.isRunning) return prev;
-        const nextElapsed = prev.elapsedSeconds + 1;
-
-        if (
-          prev.mode !== 'stopwatch' &&
-          prev.durationSeconds > 0 &&
-          nextElapsed >= prev.durationSeconds
-        ) {
-          playFocusChime();
-          if (prev.mode === 'pomodoro' && prev.phase === 'focus') {
-            triggerNotification(
-              'Focus Phase Complete!',
-              'Logged your habit. Starting a 5-minute break.'
-            );
-            void focusCompleteRef.current(
-              prev.trackerId,
-              Math.round(prev.durationSeconds / 60)
-            );
-            const nextState: FocusSessionState = {
-              ...prev,
-              phase: 'break',
-              isRunning: true,
-              durationSeconds: 5 * 60,
-              elapsedSeconds: 0,
-              completedCycles: prev.completedCycles + 1,
-              lastTickAt: Date.now(),
-            };
-            void setPreference('active_focus_session_json', JSON.stringify(nextState));
-            return nextState;
-          }
-
-          if (prev.mode === 'pomodoro' && prev.phase === 'break') {
-            triggerNotification('Break Complete!', 'Ready for your next focus cycle.');
-            const nextState: FocusSessionState = {
-              ...prev,
-              phase: 'focus',
-              isRunning: false,
-              durationSeconds: 25 * 60,
-              elapsedSeconds: 0,
-              lastTickAt: Date.now(),
-            };
-            void setPreference('active_focus_session_json', JSON.stringify(nextState));
-            return nextState;
-          }
-
-          // Countdown finished
-          triggerNotification('Focus Countdown Complete!', 'Habit check-in logged.');
-          void focusCompleteRef.current(
-            prev.trackerId,
-            Math.round(prev.durationSeconds / 60)
-          );
-          const finished: FocusSessionState = {
-            ...prev,
-            isRunning: false,
-            elapsedSeconds: 0,
-            completedCycles: prev.completedCycles + 1,
-            lastTickAt: Date.now(),
-          };
-          void setPreference('active_focus_session_json', JSON.stringify(finished));
-          return finished;
-        }
-
-        const updated: FocusSessionState = {
-          ...prev,
-          elapsedSeconds: nextElapsed,
-          lastTickAt: Date.now(),
-        };
-        if (nextElapsed % 5 === 0) {
-          void setPreference('active_focus_session_json', JSON.stringify(updated));
-        }
-        return updated;
-      });
+      void syncRunningFocusSession();
     }, 1000);
-    return () => clearInterval(timer);
-  }, [focusSession.isRunning]);
 
-  // Browser Reminder Scheduler (checks every 30s)
-  const lastNotifiedMinute = useRef<string>('');
+    const flushBeforeHide = () => {
+      const cur = focusSessionRef.current;
+      if (!cur.isRunning) return;
+      const res = advanceFocusSession(cur, Date.now());
+      if (res.completions.length > 0 || res.breakCompleted) {
+        void syncRunningFocusSession();
+      } else {
+        focusSessionRef.current = res.nextSession;
+        lastFocusCheckpointSecRef.current = res.nextSession.elapsedSeconds;
+        void persistFocusSessionState(res.nextSession).catch(() => {});
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncRunningFocusSession();
+      } else {
+        flushBeforeHide();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', flushBeforeHide);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', flushBeforeHide);
+    };
+  }, [focusSession.isRunning, syncRunningFocusSession]);
+
+  // Keep tab title in sync with running focus session even when modal is closed
   useEffect(() => {
-    const id = window.setInterval(() => {
+    if (!focusSession.isRunning) {
+      document.title = 'Etcha — Habit & Routine Tracker';
+      return;
+    }
+    const sec =
+      focusSession.mode === 'stopwatch'
+        ? focusSession.elapsedSeconds
+        : Math.max(0, focusSession.durationSeconds - focusSession.elapsedSeconds);
+    const label =
+      focusSession.mode === 'pomodoro' && focusSession.phase === 'break'
+        ? 'Break'
+        : 'Focus';
+    document.title = `${formatFocusDisplay(sec)} · ${label} — Etcha`;
+  }, [
+    focusSession.durationSeconds,
+    focusSession.elapsedSeconds,
+    focusSession.isRunning,
+    focusSession.mode,
+    focusSession.phase,
+  ]);
+
+  // Browser Reminder Scheduler (collision-free across global + per-habit reminders)
+  const firedReminderKeysRef = useRef<Set<string>>(new Set());
+  const lastReminderCheckAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    const runReminderCheck = () => {
       const now = new Date();
-      const hhmm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-      if (lastNotifiedMinute.current === hhmm) return;
+      const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
+      const { due, currentCalDate } = evaluateDueReminders({
+        now,
+        lastCheckedAtMs: lastReminderCheckAtRef.current,
+        rolloverHour: rollover,
+        prefs,
+        trackers,
+        entries,
+        firedKeys: firedReminderKeysRef.current,
+      });
 
-      const todayStr = getEffectiveTodayDate(
-        parseInt(prefs.day_rollover_hour || '0', 10) || 0
-      );
-
-      if (prefs.reminders_enabled === 'true' && (prefs.reminder_time || '21:00') === hhmm) {
-        lastNotifiedMinute.current = hhmm;
-        triggerNotification('Etcha Daily Check-In', 'Time to review and log your daily habits.');
-        return;
+      pruneFiredReminderKeys(firedReminderKeysRef.current, currentCalDate);
+      for (const item of due) {
+        firedReminderKeysRef.current.add(item.key);
+        triggerNotification(item.title, item.body, item.tag);
       }
+      lastReminderCheckAtRef.current = now.getTime();
+    };
 
-      for (const t of trackers) {
-        if (!t.isArchived && t.reminderEnabled && t.reminderTime === hhmm) {
-          const doneToday = entries.some(
-            (e) =>
-              e.trackerId === t.id &&
-              e.dateString === todayStr &&
-              e.count >= t.targetCount
-          );
-          if (!doneToday) {
-            lastNotifiedMinute.current = hhmm;
-            triggerNotification(`${t.icon} ${t.title}`, 'Scheduled habit reminder.');
-            break;
-          }
-        }
+    runReminderCheck();
+    const id = window.setInterval(runReminderCheck, 15000);
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        runReminderCheck();
       }
-    }, 30000);
-    return () => clearInterval(id);
-  }, [entries, prefs.day_rollover_hour, prefs.reminder_time, prefs.reminders_enabled, trackers]);
+    };
+    window.addEventListener('focus', runReminderCheck);
+    document.addEventListener('visibilitychange', onResume);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', runReminderCheck);
+      document.removeEventListener('visibilitychange', onResume);
+    };
+  }, [entries, prefs, trackers]);
 
   // Escape closes top-most modal
   useEffect(() => {
@@ -562,6 +714,7 @@ export default function App() {
       setHabitEditorTarget(undefined);
     } catch (err) {
       reportDbError(err, 'Unable to save habit.');
+      throw err;
     }
   };
 
@@ -580,6 +733,7 @@ export default function App() {
       setHabitEditorTarget(undefined);
     } catch (err) {
       reportDbError(err, 'Unable to update archive status.');
+      throw err;
     }
   };
 
@@ -625,10 +779,10 @@ export default function App() {
   };
 
   const handleFreezeDate = async (dateString: string) => {
-    const currentVault = parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
+    const currentVault = parseInt(prefsRef.current.supporter_vault_freezes || '0', 10) || 0;
     if (currentVault <= 0) return;
     const historySet = new Set(
-      (prefs.streak_freeze_history || '')
+      (prefsRef.current.streak_freeze_history || '')
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
@@ -639,19 +793,7 @@ export default function App() {
       streak_freeze_history: Array.from(historySet).join(','),
       supporter_vault_freezes: String(Math.max(0, currentVault - 1)),
     };
-    const prevSnapshot = {
-      streak_freeze_date: prefs.streak_freeze_date,
-      streak_freeze_history: prefs.streak_freeze_history,
-      supporter_vault_freezes: prefs.supporter_vault_freezes,
-    };
-    setPrefs((p) => ({ ...p, ...updates }));
-    try {
-      await setPreferencesBulk(updates);
-      setDbError(null);
-    } catch (err) {
-      setPrefs((p) => ({ ...p, ...prevSnapshot }));
-      reportDbError(err, 'Unable to apply streak freeze.');
-    }
+    await updatePrefsBulk(updates, 'Unable to apply streak freeze.', true);
   };
 
   if (!ready) {
@@ -683,7 +825,11 @@ export default function App() {
         onSelectTab={setActiveTab}
         onNewHabit={() => setHabitEditorTarget(null)}
         onOpenFocusTimer={() => {
-          if (!focusSession.isRunning && selectedTracker) {
+          if (
+            !focusSession.isRunning &&
+            focusSession.elapsedSeconds === 0 &&
+            selectedTracker
+          ) {
             setFocusSession((prev) => ({
               ...prev,
               trackerId: selectedTracker.id,
@@ -823,11 +969,9 @@ export default function App() {
                 .then(() => reloadFromDb())
                 .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
             }}
-            onRequestNotificationPermission={async () => {
-              if ('Notification' in window && Notification.permission === 'default') {
-                await Notification.requestPermission();
-              }
-            }}
+            onRequestNotificationPermission={() =>
+              requestNotificationPermissionSafe()
+            }
           />
         )}
       </NavShell>
@@ -853,13 +997,14 @@ export default function App() {
               void updatePref('favorite_themes', Array.from(set).join(','));
             }}
             onUpdateCustomColors={(primary, bg) => {
-              const updates = {
-                custom_primary_color: primary,
-                custom_background_color: bg,
-                selected_theme: 'custom',
-              };
-              setPrefs((p) => ({ ...p, ...updates }));
-              void setPreferencesBulk(updates);
+              void updatePrefsBulk(
+                {
+                  custom_primary_color: primary,
+                  custom_background_color: bg,
+                  selected_theme: 'custom',
+                },
+                'Unable to save custom theme colors.'
+              );
             }}
             onOpenSupporterVault={() => {
               setShowThemeStudio(false);
@@ -884,12 +1029,12 @@ export default function App() {
           todayStr={getEffectiveTodayDate(
             parseInt(prefs.day_rollover_hour || '0', 10) || 0
           )}
-          onSave={(saved) => void handleSaveTracker(saved)}
+          onSave={handleSaveTracker}
           onArchiveToggle={
-            habitEditorTarget ? (t) => void handleArchiveToggle(t) : undefined
+            habitEditorTarget ? handleArchiveToggle : undefined
           }
           onDelete={
-            habitEditorTarget ? (t) => void handleDeleteTracker(t) : undefined
+            habitEditorTarget ? handleDeleteTracker : undefined
           }
           onClose={() => setHabitEditorTarget(undefined)}
         />
@@ -914,7 +1059,7 @@ export default function App() {
           }
           vaultFreezes={parseInt(prefs.supporter_vault_freezes || '0', 10) || 0}
           onSave={(count, notes) =>
-            void upsertEntry(
+            upsertEntry(
               dayDetailTarget.tracker.id,
               dayDetailTarget.dateString,
               count,
@@ -942,7 +1087,7 @@ export default function App() {
               throw err;
             }
           }}
-          onFreezeDate={(ds) => void handleFreezeDate(ds)}
+          onFreezeDate={(ds) => handleFreezeDate(ds)}
           onOpenHabitSettings={() => {
             const t = dayDetailTarget.tracker;
             setDayDetailTarget(null);
@@ -973,6 +1118,7 @@ export default function App() {
               setDbError(null);
             } catch (err) {
               reportDbError(err, 'Unable to save journal reflection.');
+              throw err;
             }
           }}
           onClose={() => setJournalDateTarget(null)}
@@ -985,9 +1131,7 @@ export default function App() {
           activeTracker={selectedTracker}
           session={focusSession}
           onUpdateSession={updateFocusSession}
-          onCompleteSession={(tid, mins) =>
-            void handleCompleteFocusSession(tid, mins)
-          }
+          onCompleteSession={handleCompleteFocusSession}
           onClose={() => setShowFocusTimer(false)}
         />
       )}
@@ -1050,14 +1194,15 @@ export default function App() {
             const bonus = tier === 'champion' ? 12 : tier === 'builder' ? 6 : 3;
             const currentFreezes =
               parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
-            const updates: Partial<PreferencesMap> = {
-              is_supporter: 'true',
-              supporter_tier: tier,
-              supporter_badge_enabled: 'true',
-              supporter_vault_freezes: String(Math.max(currentFreezes, bonus)),
-            };
-            setPrefs((p) => ({ ...p, ...updates }));
-            void setPreferencesBulk(updates);
+            void updatePrefsBulk(
+              {
+                is_supporter: 'true',
+                supporter_tier: tier,
+                supporter_badge_enabled: 'true',
+                supporter_vault_freezes: String(Math.max(currentFreezes, bonus)),
+              },
+              'Unable to save supporter activation.'
+            );
             triggerCelebration(null);
           }}
           onToggleBadge={() =>
@@ -1078,7 +1223,7 @@ export default function App() {
             const todayStr = getEffectiveTodayDate(
               parseInt(prefs.day_rollover_hour || '0', 10) || 0
             );
-            void handleFreezeDate(todayStr);
+            void handleFreezeDate(todayStr).catch(() => {});
           }}
           onClose={() => setShowSupporterVault(false)}
         />
@@ -1087,7 +1232,7 @@ export default function App() {
       {showArchivedModal && (
         <ArchivedHabitsModal
           archivedTrackers={archivedTrackers}
-          onRestore={(t) => void handleArchiveToggle(t)}
+          onRestore={(t) => void handleArchiveToggle(t).catch(() => {})}
           onDelete={(t) => handleDeleteTracker(t)}
           onClose={() => setShowArchivedModal(false)}
         />
@@ -1096,15 +1241,17 @@ export default function App() {
       {showVacationModal && (
         <VacationModeModal
           prefs={prefs}
-          onSave={(enabled, start, end) => {
-            const updates: Partial<PreferencesMap> = {
-              vacation_enabled: enabled ? 'true' : 'false',
-              vacation_start_date: start,
-              vacation_end_date: end,
-            };
-            setPrefs((p) => ({ ...p, ...updates }));
-            void setPreferencesBulk(updates);
-          }}
+          onSave={(enabled, start, end) =>
+            updatePrefsBulk(
+              {
+                vacation_enabled: enabled ? 'true' : 'false',
+                vacation_start_date: start,
+                vacation_end_date: end,
+              },
+              'Unable to save Vacation Mode settings.',
+              true
+            )
+          }
           onClose={() => setShowVacationModal(false)}
         />
       )}
@@ -1113,9 +1260,7 @@ export default function App() {
         <PastLogModal
           trackers={trackers.filter((t) => !t.isArchived)}
           defaultTrackerId={selectedTracker?.id ?? ''}
-          onSaveLog={(tid, ds, count, notes) =>
-            void upsertEntry(tid, ds, count, notes)
-          }
+          onSaveLog={(tid, ds, count, notes) => upsertEntry(tid, ds, count, notes)}
           onClose={() => setShowPastLogModal(false)}
         />
       )}

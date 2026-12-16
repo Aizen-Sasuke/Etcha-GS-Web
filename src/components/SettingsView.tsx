@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Archive,
@@ -34,6 +34,10 @@ import {
   FONT_DEFINITIONS,
 } from '../theme/themes';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  getNotificationPermissionStatus,
+  NotificationPermissionState,
+} from '../utils/celebrations';
 
 interface SettingsViewProps {
   prefs: PreferencesMap;
@@ -53,7 +57,7 @@ interface SettingsViewProps {
   onOpenSupporterModal: () => void;
   onReloadDemo: () => void;
   onClearDemo: () => void;
-  onRequestNotificationPermission: () => Promise<void>;
+  onRequestNotificationPermission: () => Promise<NotificationPermissionState>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -81,9 +85,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     'Space Grotesk';
   const ambientOn = prefs.ambient_motion_enabled === 'true';
   const celebrationsOn = prefs.celebrations_enabled !== 'false';
-  const remindersOn = prefs.reminders_enabled === 'true';
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermissionStatus()
+  );
+  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const remindersPrefOn = prefs.reminders_enabled === 'true';
+  const remindersActive = remindersPrefOn && notifPermission === 'granted';
   const rolloverHour = prefs.day_rollover_hour || '0';
   const isSupporter = prefs.is_supporter === 'true';
+
+  useEffect(() => {
+    const refreshPermission = () => {
+      setNotifPermission(getNotificationPermissionStatus());
+    };
+    window.addEventListener('focus', refreshPermission);
+    document.addEventListener('visibilitychange', refreshPermission);
+    return () => {
+      window.removeEventListener('focus', refreshPermission);
+      document.removeEventListener('visibilitychange', refreshPermission);
+    };
+  }, []);
 
   const TogglePill: React.FC<{
     checked: boolean;
@@ -495,37 +516,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
         </button>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Bell className="h-4 w-4" style={{ color: accentSafe }} />
-            <div>
-              <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
-                Daily Habit Reminders
-              </p>
-              <p className="text-xs" style={{ color: theme.textSecondary }}>
-                Browser notification at {prefs.reminder_time || '21:00'}
-              </p>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Bell className="h-4 w-4" style={{ color: accentSafe }} />
+              <div>
+                <p className="text-sm font-medium" style={{ color: theme.textPrimary }}>
+                  Daily Habit Reminders
+                </p>
+                <p className="text-xs" style={{ color: theme.textSecondary }}>
+                  {notifPermission === 'unsupported'
+                    ? 'Browser notifications are not supported here'
+                    : notifPermission === 'denied'
+                    ? 'Notifications blocked in browser settings'
+                    : remindersPrefOn && notifPermission === 'default'
+                    ? 'Permission required to deliver notifications'
+                    : remindersActive
+                    ? `Active browser notification at ${prefs.reminder_time || '21:00'}`
+                    : `Browser notification at ${prefs.reminder_time || '21:00'}`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <input
+                type="time"
+                value={prefs.reminder_time || '21:00'}
+                onChange={(e) => onUpdatePref('reminder_time', e.target.value)}
+                aria-label="Global reminder time"
+                className="theme-input min-h-[36px] rounded-xl px-2.5 text-xs font-semibold"
+                style={{ color: theme.textPrimary }}
+              />
+              <TogglePill
+                checked={remindersActive}
+                onChange={async (v) => {
+                  setReminderNotice(null);
+                  if (!v) {
+                    onUpdatePref('reminders_enabled', 'false');
+                    return;
+                  }
+                  const status = await onRequestNotificationPermission();
+                  setNotifPermission(status);
+                  if (status === 'granted') {
+                    onUpdatePref('reminders_enabled', 'true');
+                  } else {
+                    onUpdatePref('reminders_enabled', 'false');
+                    setReminderNotice(
+                      status === 'unsupported'
+                        ? 'Browser notifications are unavailable in this browser or context.'
+                        : status === 'denied'
+                        ? 'Notifications are blocked. Allow notifications for Etcha in browser site settings to turn reminders on.'
+                        : 'Notification permission was not granted, so reminders remain off.'
+                    );
+                  }
+                }}
+                label="Daily Habit Reminders"
+              />
             </div>
           </div>
-
-          <div className="flex items-center gap-2.5">
-            <input
-              type="time"
-              value={prefs.reminder_time || '21:00'}
-              onChange={(e) => onUpdatePref('reminder_time', e.target.value)}
-              aria-label="Global reminder time"
-              className="theme-input min-h-[36px] rounded-xl px-2.5 text-xs font-semibold"
-              style={{ color: theme.textPrimary }}
-            />
-            <TogglePill
-              checked={remindersOn}
-              onChange={(v) => {
-                onUpdatePref('reminders_enabled', v ? 'true' : 'false');
-                if (v) void onRequestNotificationPermission();
-              }}
-              label="Daily Habit Reminders"
-            />
-          </div>
+          {reminderNotice && (
+            <p className="rounded-xl bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+              {reminderNotice}
+            </p>
+          )}
         </div>
       </section>
 

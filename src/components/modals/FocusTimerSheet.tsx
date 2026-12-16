@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { CheckCircle2, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import { FocusSessionState, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
-import { pad2 } from '../../utils/habits';
+import { formatFocusDisplay } from '../../utils/focusTimer';
 import { playFocusChime, triggerNotification } from '../../utils/celebrations';
 
 interface FocusTimerSheetProps {
@@ -11,7 +11,11 @@ interface FocusTimerSheetProps {
   activeTracker: Tracker | null;
   session: FocusSessionState;
   onUpdateSession: (next: FocusSessionState) => void;
-  onCompleteSession: (trackerId: string, minutes: number) => void;
+  onCompleteSession: (
+    trackerId: string,
+    minutes: number,
+    nextSession: FocusSessionState
+  ) => Promise<void>;
   onClose: () => void;
 }
 
@@ -25,6 +29,8 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
 }) => {
   const { theme, onPrimary, accentSafe } = useTheme();
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [isLogging, setIsLogging] = useState(false);
+  const [logError, setLogError] = useState<string | null>(null);
 
   const activeHabits = trackers.filter((t) => !t.isArchived);
   const selectedHabit =
@@ -39,9 +45,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
       ? session.elapsedSeconds
       : Math.max(0, totalSec - session.elapsedSeconds);
 
-  const mins = Math.floor(remainingSec / 60);
-  const secs = remainingSec % 60;
-  const timeDisplay = `${pad2(mins)}:${pad2(secs)}`;
+  const timeDisplay = formatFocusDisplay(remainingSec);
 
   const progressRatio =
     session.mode === 'stopwatch'
@@ -54,18 +58,8 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference * (1 - progressRatio);
 
-  // Sync document title while timer active
-  useEffect(() => {
-    if (session.isRunning) {
-      document.title = `${timeDisplay} · ${
-        session.phase === 'break' ? 'Break' : 'Focus'
-      } — Etcha`;
-    } else {
-      document.title = 'Etcha — Habit & Routine Tracker';
-    }
-  }, [session.isRunning, session.phase, timeDisplay]);
-
   const switchMode = (mode: FocusSessionState['mode']) => {
+    setLogError(null);
     const defaultMin = selectedHabit?.defaultFocusMinutes ?? 25;
     const dur =
       mode === 'pomodoro'
@@ -85,6 +79,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   };
 
   const setCountdownMinutes = (m: number) => {
+    setLogError(null);
     const clamped = Math.max(5, Math.min(180, m));
     onUpdateSession({
       ...session,
@@ -98,6 +93,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   };
 
   const toggleRun = () => {
+    setLogError(null);
     onUpdateSession({
       ...session,
       trackerId: selectedHabit?.id ?? session.trackerId,
@@ -107,6 +103,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   };
 
   const resetTimer = () => {
+    setLogError(null);
     const dur =
       session.mode === 'pomodoro'
         ? session.phase === 'break'
@@ -124,22 +121,34 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
     });
   };
 
-  const finishAndLog = () => {
-    if (!selectedHabit) return;
+  const finishAndLog = async () => {
+    if (!selectedHabit || isLogging) return;
+    setLogError(null);
+    setIsLogging(true);
     const loggedMins = Math.max(1, Math.round(session.elapsedSeconds / 60));
-    if (soundEnabled) playFocusChime();
-    triggerNotification(
-      'Focus Complete!',
-      `Logged ${selectedHabit.icon} ${selectedHabit.title} (${loggedMins}m).`
-    );
-    onCompleteSession(selectedHabit.id, loggedMins);
-    onUpdateSession({
+    const nextSession: FocusSessionState = {
       ...session,
+      trackerId: selectedHabit.id,
       isRunning: false,
       elapsedSeconds: 0,
       completedCycles: session.completedCycles + 1,
       lastTickAt: Date.now(),
-    });
+    };
+    try {
+      await onCompleteSession(selectedHabit.id, loggedMins, nextSession);
+      if (soundEnabled) playFocusChime();
+      triggerNotification(
+        'Focus Complete!',
+        `Logged ${selectedHabit.icon} ${selectedHabit.title} (${loggedMins}m).`,
+        `etcha-focus-${Date.now()}`
+      );
+    } catch (err) {
+      setLogError(
+        err instanceof Error ? err.message : 'Unable to log completed focus session.'
+      );
+    } finally {
+      setIsLogging(false);
+    }
   };
 
   return (
@@ -296,12 +305,22 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
           </div>
         )}
 
+        {logError && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+          >
+            {logError}
+          </div>
+        )}
+
         {/* Controls */}
         <div className="flex items-center justify-center gap-3">
           <button
             onClick={resetTimer}
+            disabled={isLogging}
             aria-label="Reset timer"
-            className="flex h-12 w-12 items-center justify-center rounded-2xl glass-subtle"
+            className="flex h-12 w-12 items-center justify-center rounded-2xl glass-subtle disabled:opacity-50"
             style={{ color: theme.textPrimary }}
           >
             <RotateCcw className="h-5 w-5" />
@@ -309,7 +328,8 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
 
           <button
             onClick={toggleRun}
-            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md"
+            disabled={isLogging}
+            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md disabled:opacity-60"
             style={{ backgroundColor: theme.primary, color: onPrimary }}
           >
             {session.isRunning ? (
@@ -326,13 +346,14 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
           </button>
 
           <button
-            onClick={finishAndLog}
+            onClick={() => void finishAndLog()}
+            disabled={!selectedHabit || isLogging}
             title="Finish and log habit"
-            className="flex h-12 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold glass-elevated"
+            className="flex h-12 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold glass-elevated disabled:opacity-50"
             style={{ color: accentSafe }}
           >
             <CheckCircle2 className="h-4 w-4" />
-            <span>Log</span>
+            <span>{isLogging ? 'Saving...' : 'Log'}</span>
           </button>
         </div>
       </div>

@@ -13,7 +13,7 @@ interface DailyJournalModalProps {
   tracker: Tracker;
   dateString: string;
   entries: HabitEntry[];
-  onSaveJournal: (dateString: string, notes: string | null) => void;
+  onSaveJournal: (dateString: string, notes: string | null) => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -40,6 +40,8 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
 
   const [mood, setMood] = useState<string | null>(parsed.mood);
   const [text, setText] = useState(parsed.text);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const recentFeed = useMemo(() => {
     return entries
@@ -52,9 +54,19 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
     setText((prev) => (prev.trim() ? `${prev.trim()}\n\n${prompt} ` : `${prompt} `));
   };
 
-  const handleSave = () => {
-    onSaveJournal(dateString, formatNotesWithMood(mood, text));
-    onClose();
+  const handleSave = async () => {
+    if (isSaving) return;
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await onSaveJournal(dateString, formatNotesWithMood(mood, text));
+      onClose();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Unable to save journal reflection.'
+      );
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -183,23 +195,36 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
           )}
         </div>
 
+        {saveError && (
+          <div className="px-5 pb-3">
+            <p
+              role="alert"
+              className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-500"
+            >
+              {saveError}
+            </p>
+          </div>
+        )}
+
         <div
           className="flex items-center justify-end gap-2.5 border-t px-5 py-4"
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
           <button
             onClick={onClose}
-            className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+            disabled={isSaving}
+            className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
             style={{ color: theme.textPrimary }}
           >
             Cancel
           </button>
           <button
-            onClick={handleSave}
-            className="min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold"
+            onClick={() => void handleSave()}
+            disabled={isSaving}
+            className="min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
             style={{ backgroundColor: theme.primary, color: onPrimary }}
           >
-            Save Reflection
+            {isSaving ? 'Saving...' : 'Save Reflection'}
           </button>
         </div>
       </div>
