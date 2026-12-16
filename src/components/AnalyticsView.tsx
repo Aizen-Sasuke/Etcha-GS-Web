@@ -17,6 +17,8 @@ import {
   WEEKLY_MILESTONES,
 } from '../utils/habits';
 import { InsightsPanel } from './InsightsPanel';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../utils/motion';
 
 interface AnalyticsViewProps {
   trackers: Tracker[];
@@ -33,7 +35,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   selectedTrackerId,
   onSelectTracker,
 }) => {
-  const { theme } = useTheme();
+  const { theme, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const [subTab, setSubTab] = useState<'overview' | 'heatmap' | 'insights'>('overview');
   const [rangeMode, setRangeMode] = useState<'all' | 'year'>('year');
   const [selectedHeatDay, setSelectedHeatDay] = useState<{
@@ -318,9 +322,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         {subTab === 'overview' ? (
           <motion.div
             key="overview"
-            initial={{ opacity: 0, y: 10 }}
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            transition={{ duration: prefersReduced ? 0.01 : timings.normalMs / 1000, ease: [0.16, 1, 0.3, 1] }}
             className="space-y-5"
           >
           {/* 4 Summary Cards */}
@@ -396,17 +401,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 className="h-2.5 w-full overflow-hidden rounded-full glass-subtle"
               >
                 <motion.div
-                  initial={{ width: 0 }}
-                  animate={{ width: `${monthConsistency.pct}%` }}
-                  className="theme-progress-fill h-full rounded-full"
-                  style={
-                    current.accentColor
+                  initial={prefersReduced ? false : { scaleX: 0 }}
+                  animate={{
+                    scaleX: Math.max(0, Math.min(1, monthConsistency.pct / 100)),
+                  }}
+                  transition={timings.progressTransition}
+                  className="theme-progress-fill h-full w-full rounded-full"
+                  style={{
+                    transformOrigin: 'left center',
+                    ...(current.accentColor
                       ? {
                           backgroundColor: habitAccent,
                           backgroundImage: 'none',
                         }
-                      : undefined
-                  }
+                      : {}),
+                  }}
                 />
               </div>
             </div>
@@ -488,9 +497,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       <div className="flex w-full flex-1 items-end">
                         <motion.div
                           key={`${current.id}_${rangeMode}_${m.label}_${m.count}`}
-                          initial={{ scaleY: 0, opacity: 0.35 }}
+                          initial={prefersReduced ? false : { scaleY: 0, opacity: 0.35 }}
                           animate={{ scaleY: 1, opacity: 1 }}
-                          transition={{ delay: idx * 0.025 }}
+                          transition={
+                            prefersReduced
+                              ? { duration: 0.01 }
+                              : { delay: idx * 0.022, duration: 0.28, ease: [0.16, 1, 0.3, 1] }
+                          }
                           className={`w-full rounded-t-lg ${
                             m.count > 0 && !current.accentColor && !isAvoidance
                               ? 'theme-chart-bar'
@@ -556,9 +569,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       <div className="flex w-full flex-1 items-end">
                         <motion.div
                           key={`${current.id}_${rangeMode}_${lbl}_${val}`}
-                          initial={{ scaleY: 0, opacity: 0.35 }}
+                          initial={prefersReduced ? false : { scaleY: 0, opacity: 0.35 }}
                           animate={{ scaleY: 1, opacity: 1 }}
-                          transition={{ delay: idx * 0.03 }}
+                          transition={
+                            prefersReduced
+                              ? { duration: 0.01 }
+                              : { delay: idx * 0.026, duration: 0.28, ease: [0.16, 1, 0.3, 1] }
+                          }
                           className={`w-full rounded-t-xl ${
                             val > 0 && !current.accentColor && !isAvoidance
                               ? 'theme-chart-bar'

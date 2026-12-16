@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { CheckCircle2, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import { FocusSessionState, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -6,6 +7,9 @@ import { rgba } from '../../theme/contrast';
 import { formatFocusDisplay } from '../../utils/focusTimer';
 import { playFocusChime, triggerNotification } from '../../utils/celebrations';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
+import { usePrefersReducedMotion } from '../../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../../utils/motion';
 
 interface FocusTimerSheetProps {
   trackers: Tracker[];
@@ -28,7 +32,9 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   onCompleteSession,
   onClose,
 }) => {
-  const { theme, onPrimary, accentSafe } = useTheme();
+  const { theme, onPrimary, accentSafe, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useDialogFocus(dialogRef, true);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -155,18 +161,15 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="focus-timer-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        variant="sheet"
+        panelRef={dialogRef}
+        ariaLabelledBy="focus-timer-title"
         className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:pb-5 glass-modal space-y-5"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -261,7 +264,7 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
               stroke={rgba(theme.border, 0.16)}
               strokeWidth="12"
             />
-            <circle
+            <motion.circle
               cx="100"
               cy="100"
               r={radius}
@@ -270,8 +273,13 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
               strokeWidth="12"
               strokeLinecap="round"
               strokeDasharray={circumference}
-              strokeDashoffset={strokeDashoffset}
-              style={{ transition: 'stroke-dashoffset 0.35s linear' }}
+              initial={false}
+              animate={{ strokeDashoffset }}
+              transition={
+                prefersReduced
+                  ? { duration: 0.01 }
+                  : { duration: 0.35, ease: 'linear' }
+              }
             />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -328,7 +336,10 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
 
         {/* Controls */}
         <div className="flex items-center justify-center gap-3">
-          <button
+          <motion.button
+            whileHover={!prefersReduced ? { scale: 1.05 } : undefined}
+            whileTap={!prefersReduced ? { scale: 0.92 } : undefined}
+            transition={timings.microSpring}
             onClick={resetTimer}
             disabled={isLogging}
             aria-label="Reset timer"
@@ -336,9 +347,12 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
             style={{ color: theme.textPrimary }}
           >
             <RotateCcw className="h-5 w-5" />
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
+            whileHover={!prefersReduced ? { scale: 1.02 } : undefined}
+            whileTap={!prefersReduced ? { scale: 0.96 } : undefined}
+            transition={timings.microSpring}
             onClick={toggleRun}
             disabled={isLogging}
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-sm font-bold shadow-md disabled:opacity-60"
@@ -355,9 +369,12 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
                 <span>Start</span>
               </>
             )}
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
+            whileHover={!prefersReduced ? { scale: 1.04 } : undefined}
+            whileTap={!prefersReduced ? { scale: 0.94 } : undefined}
+            transition={timings.microSpring}
             onClick={() => void finishAndLog()}
             disabled={!selectedHabit || isLogging}
             title="Finish and log habit"
@@ -366,9 +383,9 @@ export const FocusTimerSheet: React.FC<FocusTimerSheetProps> = ({
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>{isLogging ? 'Saving...' : 'Log'}</span>
-          </button>
+          </motion.button>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

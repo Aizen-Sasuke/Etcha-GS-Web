@@ -5,6 +5,8 @@ import { CellShape, CheckmarkStyle } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { contrastOn, rgba } from '../theme/contrast';
 import { buildCalendarCellAriaLabel } from '../utils/a11y';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../utils/motion';
 
 interface CalendarCellProps {
   dayNum: number;
@@ -47,7 +49,9 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
   onClick,
   onQuickToggle,
 }) => {
-  const { theme, isLockedPack } = useTheme();
+  const { theme, isLockedPack, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const pressTimer = useRef<number | null>(null);
   const longPressed = useRef(false);
 
@@ -365,8 +369,9 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
     <motion.button
       type="button"
       disabled={isFuture}
-      whileHover={!isFuture ? { scale: 1.07, y: -2 } : undefined}
-      whileTap={!isFuture ? { scale: 0.88 } : undefined}
+      whileHover={!isFuture && !prefersReduced ? { scale: 1.07, y: -2 } : undefined}
+      whileTap={!isFuture && !prefersReduced ? { scale: 0.88 } : undefined}
+      transition={timings.microSpring}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
       onPointerDown={handlePointerDown}
@@ -425,8 +430,9 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
       {/* Center Content */}
       <motion.div
         key={`${isCompletedVisual}_${count}_${effectiveCheckmarkStyle}`}
-        initial={{ scale: 0.65, opacity: 0.45 }}
+        initial={prefersReduced ? false : { scale: 0.72, opacity: 0.5 }}
         animate={{ scale: 1, opacity: 1 }}
+        transition={timings.microSpring}
         className="relative z-10 flex flex-col items-center justify-center leading-none"
       >
         {isCompletedVisual && effectiveCheckmarkStyle === 'tick' ? (

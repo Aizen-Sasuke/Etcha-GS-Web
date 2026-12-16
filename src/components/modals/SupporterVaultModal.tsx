@@ -5,6 +5,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { getEffectiveTodayDate, isFrozenOnDate } from '../../utils/habits';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 
 interface SupporterVaultModalProps {
   prefs: PreferencesMap;
@@ -64,18 +65,14 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
   const todayFrozen = isFrozenOnDate(todayStr, prefs);
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="supporter-vault-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="supporter-vault-title"
         className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
@@ -222,7 +219,7 @@ export const SupporterVaultModal: React.FC<SupporterVaultModalProps> = ({
             })}
           </div>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

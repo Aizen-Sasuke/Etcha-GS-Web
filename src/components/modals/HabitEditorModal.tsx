@@ -20,6 +20,7 @@ import {
 } from '../../utils/celebrations';
 import { isValidReminderTime } from '../../utils/reminders';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionFormDialogPanel } from '../MotionPrimitives';
 
 interface HabitEditorModalProps {
   tracker: Tracker | null; // null = create new
@@ -211,19 +212,15 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
-      <form
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="habit-editor-title"
-        tabIndex={-1}
+      <MotionFormDialogPanel
+        formRef={dialogRef}
+        ariaLabelledBy="habit-editor-title"
         onSubmit={handleSubmit}
         className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
@@ -689,7 +686,7 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
             {isSaving ? 'Saving...' : isNew ? 'Create Habit' : 'Save Changes'}
           </button>
         </div>
-      </form>
-    </div>
+      </MotionFormDialogPanel>
+    </MotionBackdrop>
   );
 };

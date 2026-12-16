@@ -1043,12 +1043,24 @@ body {
 
 .ambient-drift-active {
   animation: etchaAmbientDrift var(--ambient-drift-duration, 18s) ease-in-out infinite alternate;
+  will-change: transform;
 }
 
 .glass-card,
 .glass-elevated {
   transition: transform var(--motion-duration, 180ms) cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow var(--motion-duration, 180ms) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-subtle {
+  transition: transform var(--motion-duration, 180ms) cubic-bezier(0.16, 1, 0.3, 1),
+    background-color var(--motion-duration, 180ms) ease,
+    border-color var(--motion-duration, 180ms) ease;
+}
+
+.theme-progress-fill,
+.theme-chart-bar {
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1061,14 +1073,19 @@ body {
   .animate-pulse,
   .animate-bounce {
     animation: none !important;
+    will-change: auto;
   }
 
   .glass-card,
   .glass-elevated,
+  .glass-subtle,
   .theme-cta,
   .theme-chip,
   .theme-input,
-  .gsi-material-button {
+  .theme-progress-fill,
+  .theme-chart-bar,
+  .gsi-material-button,
+  [role="switch"] {
     transition-duration: 0.01ms !important;
   }
 }

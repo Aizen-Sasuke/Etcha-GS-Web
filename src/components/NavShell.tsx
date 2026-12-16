@@ -21,6 +21,9 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { usePWAUpdate } from '../hooks/usePWAUpdate';
 import { useDialogFocus } from '../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from './MotionPrimitives';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../utils/motion';
 
 interface NavShellProps {
   activeTab: MainTab;
@@ -54,7 +57,9 @@ export const NavShell: React.FC<NavShellProps> = ({
   syncStatus,
   children,
 }) => {
-  const { theme, onPrimary, accentSafe } = useTheme();
+  const { theme, onPrimary, accentSafe, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const {
@@ -142,8 +147,8 @@ export const NavShell: React.FC<NavShellProps> = ({
                   id={`rail_nav_${item.id}`}
                   aria-current={active ? 'page' : undefined}
                   aria-label={item.label}
-                  whileHover={{ x: 2 }}
-                  whileTap={{ scale: 0.96 }}
+                  whileHover={prefersReduced ? undefined : { x: 2 }}
+                  whileTap={prefersReduced ? undefined : { scale: 0.96 }}
                   onClick={() => onSelectTab(item.id)}
                   className="group relative flex min-h-[44px] items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors duration-150 lg:justify-start"
                   style={{
@@ -152,7 +157,8 @@ export const NavShell: React.FC<NavShellProps> = ({
                 >
                   {active && (
                     <motion.span
-                      layoutId="rail_nav_active"
+                      layoutId={prefersReduced ? undefined : 'rail_nav_active'}
+                      transition={timings.microSpring}
                       className="absolute inset-0 rounded-2xl"
                       style={{ backgroundColor: rgba(theme.primary, 0.14) }}
                     />
@@ -170,8 +176,8 @@ export const NavShell: React.FC<NavShellProps> = ({
         {/* Bottom Rail Actions */}
         <div className="flex flex-col gap-2.5 px-1">
           <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.96 }}
+            whileHover={prefersReduced ? undefined : { scale: 1.02 }}
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
             onClick={onOpenFocusTimer}
             className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium lg:justify-start glass-subtle"
             style={{
@@ -186,8 +192,8 @@ export const NavShell: React.FC<NavShellProps> = ({
           </motion.button>
 
           <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.96 }}
+            whileHover={prefersReduced ? undefined : { scale: 1.02 }}
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
             onClick={onOpenSync}
             aria-label={syncLabel}
             className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium lg:justify-start glass-subtle"
@@ -208,8 +214,8 @@ export const NavShell: React.FC<NavShellProps> = ({
 
           {!isInstalled && (isInstallable || isIOS) && (
             <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.96 }}
+              whileHover={prefersReduced ? undefined : { scale: 1.02 }}
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
               onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
               className="flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-medium lg:justify-start glass-subtle"
               style={{ color: theme.textSecondary }}
@@ -221,8 +227,8 @@ export const NavShell: React.FC<NavShellProps> = ({
           )}
 
           <motion.button
-            whileHover={{ scale: 1.03, y: -1 }}
-            whileTap={{ scale: 0.95 }}
+            whileHover={prefersReduced ? undefined : { scale: 1.03, y: -1 }}
+            whileTap={prefersReduced ? undefined : { scale: 0.95 }}
             onClick={onNewHabit}
             className="theme-cta flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-3 py-2.5 text-sm font-semibold shadow-md"
             title="New Habit"
@@ -318,9 +324,10 @@ export const NavShell: React.FC<NavShellProps> = ({
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 12, scale: 0.99 }}
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.992 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.99 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.992 }}
+            transition={{ duration: prefersReduced ? 0.01 : timings.normalMs / 1000, ease: [0.16, 1, 0.3, 1] }}
           >
             {children}
           </motion.div>
@@ -332,7 +339,7 @@ export const NavShell: React.FC<NavShellProps> = ({
         <div className="mb-2 flex w-full max-w-md items-center justify-end gap-2">
           {!isInstalled && (isInstallable || isIOS) && (
             <motion.button
-              whileTap={{ scale: 0.94 }}
+              whileTap={prefersReduced ? undefined : { scale: 0.94 }}
               onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
               className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg glass-dock"
               style={{ color: theme.textPrimary }}
@@ -342,8 +349,8 @@ export const NavShell: React.FC<NavShellProps> = ({
             </motion.button>
           )}
           <motion.button
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.9 }}
+            whileHover={prefersReduced ? undefined : { scale: 1.06 }}
+            whileTap={prefersReduced ? undefined : { scale: 0.9 }}
             onClick={onNewHabit}
             aria-label="Create new habit"
             className="theme-cta pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full shadow-xl"
@@ -364,7 +371,7 @@ export const NavShell: React.FC<NavShellProps> = ({
                 key={item.id}
                 id={`nav_${item.id}`}
                 aria-current={active ? 'page' : undefined}
-                whileTap={{ scale: 0.92 }}
+                whileTap={prefersReduced ? undefined : { scale: 0.92 }}
                 onClick={() => onSelectTab(item.id)}
                 className="relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition-colors duration-150"
                 style={{
@@ -373,7 +380,8 @@ export const NavShell: React.FC<NavShellProps> = ({
               >
                 {active && (
                   <motion.span
-                    layoutId="mobile_nav_active"
+                    layoutId={prefersReduced ? undefined : 'mobile_nav_active'}
+                    transition={timings.microSpring}
                     className="absolute inset-0 rounded-2xl"
                     style={{ backgroundColor: rgba(theme.primary, 0.14) }}
                   />
@@ -389,41 +397,39 @@ export const NavShell: React.FC<NavShellProps> = ({
       </div>
 
       {/* iOS Install Guide Modal */}
-      {showIOSGuide && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          onClick={() => setShowIOSGuide(false)}
-        >
-          <div
-            ref={iosDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ios-install-title"
-            tabIndex={-1}
-            className="w-full max-w-sm rounded-3xl p-6 glass-modal"
-            onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {showIOSGuide && (
+          <MotionBackdrop
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+            onClick={() => setShowIOSGuide(false)}
           >
-            <h3
-              id="ios-install-title"
-              className="text-lg font-bold"
-              style={{ color: theme.textPrimary }}
+            <MotionDialogPanel
+              panelRef={iosDialogRef}
+              ariaLabelledBy="ios-install-title"
+              className="w-full max-w-sm rounded-3xl p-6 glass-modal"
             >
-              Install Etcha on iPhone / iPad
-            </h3>
-            <p className="mt-2 text-sm leading-relaxed" style={{ color: theme.textSecondary }}>
-              1. Tap the <strong>Share</strong> button in your Safari toolbar.
-              <br />
-              2. Scroll down and tap <strong>Add to Home Screen</strong>.
-            </p>
-            <button
-              onClick={() => setShowIOSGuide(false)}
-              className="theme-cta mt-5 w-full rounded-2xl py-2.5 text-sm font-semibold"
-            >
-              Got it
-            </button>
-          </div>
-        </div>
-      )}
+              <h3
+                id="ios-install-title"
+                className="text-lg font-bold"
+                style={{ color: theme.textPrimary }}
+              >
+                Install Etcha on iPhone / iPad
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed" style={{ color: theme.textSecondary }}>
+                1. Tap the <strong>Share</strong> button in your Safari toolbar.
+                <br />
+                2. Scroll down and tap <strong>Add to Home Screen</strong>.
+              </p>
+              <button
+                onClick={() => setShowIOSGuide(false)}
+                className="theme-cta mt-5 w-full rounded-2xl py-2.5 text-sm font-semibold"
+              >
+                Got it
+              </button>
+            </MotionDialogPanel>
+          </MotionBackdrop>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

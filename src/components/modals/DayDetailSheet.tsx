@@ -9,6 +9,7 @@ import {
   parseMoodFromNotes,
 } from '../../utils/habits';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 
 interface DayDetailSheetProps {
   tracker: Tracker;
@@ -66,18 +67,15 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="day-detail-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        variant="sheet"
+        panelRef={dialogRef}
+        ariaLabelledBy="day-detail-title"
         className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 pb-[max(20px,env(safe-area-inset-bottom))] sm:pb-5 glass-modal space-y-5"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
@@ -312,7 +310,7 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

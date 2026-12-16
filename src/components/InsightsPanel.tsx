@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AlertCircle,
@@ -22,6 +22,8 @@ import {
   MonthlyTrendPoint,
   YearlyTrendPoint,
 } from '../utils/insights';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../utils/motion';
 
 interface InsightsPanelProps {
   trackers: Tracker[];
@@ -38,7 +40,9 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
   selectedTrackerId,
   onSelectTracker,
 }) => {
-  const { theme } = useTheme();
+  const { theme, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const [trendScope, setTrendScope] = useState<'habit' | 'portfolio'>('habit');
   const [trendGranularity, setTrendGranularity] = useState<'monthly' | 'yearly'>('monthly');
   const [selectedPeriodInfo, setSelectedPeriodInfo] = useState<string | null>(null);
@@ -124,9 +128,12 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
     }
 
     return (
-      <button
+      <motion.button
         key={item.trackerId}
         type="button"
+        whileHover={!prefersReduced ? { x: 2 } : undefined}
+        whileTap={!prefersReduced ? { scale: 0.985 } : undefined}
+        transition={timings.microSpring}
         onClick={() => onSelectTracker(item.trackerId)}
         className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors"
         style={{
@@ -166,16 +173,17 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
             {deltaText}
           </span>
         </div>
-      </button>
+      </motion.button>
     );
   };
 
   return (
     <motion.div
       key="insights"
-      initial={{ opacity: 0, y: 10 }}
+      initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -8 }}
+      exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
+      transition={{ duration: prefersReduced ? 0.01 : timings.normalMs / 1000, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-5"
     >
       {/* 1. Scope & Confidence Header */}
@@ -378,127 +386,171 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
         </div>
 
         {/* Period detail readout */}
-        {selectedPeriodInfo && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-xl px-3 py-2 text-xs font-semibold tabular-nums glass-subtle"
-            style={{ color: theme.textPrimary }}
-          >
-            {selectedPeriodInfo}
-          </div>
-        )}
+        <AnimatePresence>
+          {selectedPeriodInfo && (
+            <motion.div
+              key={selectedPeriodInfo}
+              role="status"
+              aria-live="polite"
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={timings.backdropTransition}
+              className="rounded-xl px-3 py-2 text-xs font-semibold tabular-nums glass-subtle"
+              style={{ color: theme.textPrimary }}
+            >
+              {selectedPeriodInfo}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* All-Time Scrollable Chart */}
-        {trendGranularity === 'monthly' ? (
-          activeMonthlyTrends.length === 0 ? (
-            <p className="py-6 text-center text-xs" style={{ color: theme.textSecondary }}>
-              No monthly history recorded yet.
-            </p>
-          ) : (
-            <div className="overflow-x-auto pb-2">
-              <div
-                role="img"
-                aria-label="All-time monthly consistency percentage chart"
-                className="flex h-48 items-end gap-2 pt-2"
-                style={{
-                  minWidth: `${Math.max(100, activeMonthlyTrends.length * 42)}px`,
-                }}
-              >
-                {activeMonthlyTrends.map((m) => {
-                  const pct = m.pct;
-                  const barHeight = pct === null ? 14 : Math.max(8, pct);
-                  const detailStr =
-                    pct === null
-                      ? `${m.label}: Paused / Inactive (${m.pausedDays} paused day${m.pausedDays === 1 ? '' : 's'})`
-                      : `${m.label}${m.isPartialCurrentMonth ? ' (in progress)' : ''}: ${pct}% (${m.hits}/${m.scheduled} scheduled${m.pausedDays > 0 ? ` · ${m.pausedDays} paused` : ''})`;
+        <AnimatePresence mode="wait">
+          {trendGranularity === 'monthly' ? (
+            <motion.div
+              key={`monthly_${trendScope}_${current.id}`}
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={timings.backdropTransition}
+            >
+              {activeMonthlyTrends.length === 0 ? (
+                <p className="py-6 text-center text-xs" style={{ color: theme.textSecondary }}>
+                  No monthly history recorded yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto pb-2">
+                  <div
+                    role="img"
+                    aria-label="All-time monthly consistency percentage chart"
+                    className="flex h-48 items-end gap-2 pt-2"
+                    style={{
+                      minWidth: `${Math.max(100, activeMonthlyTrends.length * 42)}px`,
+                    }}
+                  >
+                    {activeMonthlyTrends.map((m, idx) => {
+                      const pct = m.pct;
+                      const barHeight = pct === null ? 14 : Math.max(8, pct);
+                      const detailStr =
+                        pct === null
+                          ? `${m.label}: Paused / Inactive (${m.pausedDays} paused day${m.pausedDays === 1 ? '' : 's'})`
+                          : `${m.label}${m.isPartialCurrentMonth ? ' (in progress)' : ''}: ${pct}% (${m.hits}/${m.scheduled} scheduled${m.pausedDays > 0 ? ` · ${m.pausedDays} paused` : ''})`;
 
-                  return (
-                    <button
-                      key={m.monthKey}
-                      type="button"
-                      onClick={() => setSelectedPeriodInfo(detailStr)}
-                      onFocus={() => setSelectedPeriodInfo(detailStr)}
-                      title={detailStr}
-                      aria-label={detailStr}
-                      className="flex h-full min-w-[34px] flex-1 flex-col items-center gap-1.5 rounded-lg p-0.5 text-center"
-                    >
-                      <span
-                        className="h-4 text-[10px] font-semibold tabular-nums leading-4"
-                        style={{ color: theme.textSecondary }}
-                      >
-                        {pct === null ? '—' : `${pct}%`}
-                      </span>
-                      <div className="flex w-full flex-1 items-end">
-                        <div
-                          className="w-full rounded-t-lg transition-all"
-                          style={{
-                            height: `${barHeight}%`,
-                            backgroundColor:
-                              pct === null
-                                ? rgba(theme.border, 0.16)
-                                : isAvoidance && trendScope === 'habit' && pct < 70
-                                ? rgba('#DC2626', 0.78)
-                                : rgba(habitAccent, pct >= 75 ? 0.92 : pct >= 45 ? 0.62 : 0.38),
-                            border:
-                              pct === null
-                                ? `1px dashed ${rgba(theme.border, 0.38)}`
-                                : undefined,
-                          }}
-                        />
-                      </div>
-                      <span
-                        className="text-[10px] font-medium whitespace-nowrap"
-                        style={{ color: theme.textSecondary }}
-                      >
-                        {m.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )
-        ) : activeYearlyTrends.length === 0 ? (
-          <p className="py-6 text-center text-xs" style={{ color: theme.textSecondary }}>
-            No yearly history recorded yet.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {activeYearlyTrends.map((y) => {
-              const pct = y.pct;
-              return (
-                <div
-                  key={y.year}
-                  className="rounded-2xl p-3.5 glass-subtle space-y-2"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span style={{ color: theme.textPrimary }}>
-                      {y.label}
-                      {y.isPartialCurrentYear ? ' (YTD)' : ''}
-                    </span>
-                    <span className="tabular-nums" style={{ color: habitAccentSafe }}>
-                      {pct === null ? 'Paused' : `${pct}%`}
-                    </span>
+                      return (
+                        <motion.button
+                          key={m.monthKey}
+                          type="button"
+                          whileHover={!prefersReduced ? { y: -2 } : undefined}
+                          whileTap={!prefersReduced ? { scale: 0.95 } : undefined}
+                          onClick={() => setSelectedPeriodInfo(detailStr)}
+                          onFocus={() => setSelectedPeriodInfo(detailStr)}
+                          title={detailStr}
+                          aria-label={detailStr}
+                          className="flex h-full min-w-[34px] flex-1 flex-col items-center gap-1.5 rounded-lg p-0.5 text-center"
+                        >
+                          <span
+                            className="h-4 text-[10px] font-semibold tabular-nums leading-4"
+                            style={{ color: theme.textSecondary }}
+                          >
+                            {pct === null ? '—' : `${pct}%`}
+                          </span>
+                          <div className="flex w-full flex-1 items-end">
+                            <motion.div
+                              initial={prefersReduced ? false : { scaleY: 0, opacity: 0.4 }}
+                              animate={{ scaleY: 1, opacity: 1 }}
+                              transition={
+                                prefersReduced
+                                  ? { duration: 0.01 }
+                                  : {
+                                      delay: Math.min(idx * 0.018, 0.28),
+                                      duration: 0.28,
+                                      ease: [0.16, 1, 0.3, 1],
+                                    }
+                              }
+                              className="w-full rounded-t-lg"
+                              style={{
+                                transformOrigin: 'bottom',
+                                height: `${barHeight}%`,
+                                backgroundColor:
+                                  pct === null
+                                    ? rgba(theme.border, 0.16)
+                                    : isAvoidance && trendScope === 'habit' && pct < 70
+                                    ? rgba('#DC2626', 0.78)
+                                    : rgba(habitAccent, pct >= 75 ? 0.92 : pct >= 45 ? 0.62 : 0.38),
+                                border:
+                                  pct === null
+                                    ? `1px dashed ${rgba(theme.border, 0.38)}`
+                                    : undefined,
+                              }}
+                            />
+                          </div>
+                          <span
+                            className="text-[10px] font-medium whitespace-nowrap"
+                            style={{ color: theme.textSecondary }}
+                          >
+                            {m.label}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${pct ?? 0}%`,
-                        backgroundColor: habitAccent,
-                      }}
-                    />
-                  </div>
-                  <p className="text-[11px] tabular-nums" style={{ color: theme.textSecondary }}>
-                    {y.hits}/{y.scheduled} scheduled · {y.activeMonths} active mo
-                    {y.pausedDays > 0 ? ` · ${y.pausedDays} paused` : ''}
-                  </p>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
+            </motion.div>
+          ) : (
+            <motion.div
+              key={`yearly_${trendScope}_${current.id}`}
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={timings.backdropTransition}
+            >
+              {activeYearlyTrends.length === 0 ? (
+                <p className="py-6 text-center text-xs" style={{ color: theme.textSecondary }}>
+                  No yearly history recorded yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {activeYearlyTrends.map((y) => {
+                    const pct = y.pct;
+                    return (
+                      <div
+                        key={y.year}
+                        className="rounded-2xl p-3.5 glass-subtle space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span style={{ color: theme.textPrimary }}>
+                            {y.label}
+                            {y.isPartialCurrentYear ? ' (YTD)' : ''}
+                          </span>
+                          <span className="tabular-nums" style={{ color: habitAccentSafe }}>
+                            {pct === null ? 'Paused' : `${pct}%`}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                          <motion.div
+                            initial={prefersReduced ? false : { scaleX: 0 }}
+                            animate={{ scaleX: Math.max(0, Math.min(1, (pct ?? 0) / 100)) }}
+                            transition={timings.progressTransition}
+                            className="h-full w-full rounded-full"
+                            style={{
+                              transformOrigin: 'left center',
+                              backgroundColor: habitAccent,
+                            }}
+                          />
+                        </div>
+                        <p className="text-[11px] tabular-nums" style={{ color: theme.textSecondary }}>
+                          {y.hits}/{y.scheduled} scheduled · {y.activeMonths} active mo
+                          {y.pausedDays > 0 ? ` · ${y.pausedDays} paused` : ''}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* 3. Habit-Level Improvement & Decline Detection */}
@@ -551,10 +603,14 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
                     {w.label}
                   </span>
                   <div className="h-2.5 flex-1 overflow-hidden rounded-full glass-subtle">
-                    <div
-                      className="h-full rounded-full"
+                    <motion.div
+                      key={`${current.id}_${w.label}_${rate ?? 'na'}`}
+                      initial={prefersReduced ? false : { scaleX: 0 }}
+                      animate={{ scaleX: Math.max(0, Math.min(1, (rate ?? 0) / 100)) }}
+                      transition={timings.progressTransition}
+                      className="h-full w-full rounded-full"
                       style={{
-                        width: `${rate ?? 0}%`,
+                        transformOrigin: 'left center',
                         backgroundColor:
                           rate === null
                             ? 'transparent'

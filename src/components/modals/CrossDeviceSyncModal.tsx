@@ -28,6 +28,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { buildBackupPayload, parseBackupJson } from '../../db/database';
 import { cloudSyncManager } from '../../services/cloudSync';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 import {
   CLOUD_BACKUP_FILENAME,
   deleteDriveBackup,
@@ -498,18 +499,14 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
       : 'All devices synced';
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cross-device-sync-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="cross-device-sync-title"
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
@@ -1338,7 +1335,7 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

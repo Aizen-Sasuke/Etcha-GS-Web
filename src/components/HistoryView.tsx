@@ -19,6 +19,7 @@ import {
   startConfirmDelete,
 } from '../utils/deleteConfirmation';
 import { useDialogFocus } from '../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from './MotionPrimitives';
 
 interface HistoryViewProps {
   trackers: Tracker[];
@@ -413,28 +414,26 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       </div>
 
       {/* Explicit Confirmation Dialog for History Entry Deletion */}
-      {deleteState.pendingTarget && (() => {
-        const target = deleteState.pendingTarget;
-        const targetTracker = trackerMap.get(target.trackerId);
-        const { text: targetText } = parseMoodFromNotes(target.notes);
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-            onClick={() => {
-              if (!deleteState.isDeleting) {
-                setDeleteState((s) => cancelDeleteTarget(s));
-              }
-            }}
-          >
-            <div
-              ref={deleteDialogRef}
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="history-delete-dialog-title"
-              tabIndex={-1}
-              className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
-              onClick={(e) => e.stopPropagation()}
+      <AnimatePresence>
+        {deleteState.pendingTarget && (() => {
+          const target = deleteState.pendingTarget;
+          const targetTracker = trackerMap.get(target.trackerId);
+          const { text: targetText } = parseMoodFromNotes(target.notes);
+          return (
+            <MotionBackdrop
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+              onClick={() => {
+                if (!deleteState.isDeleting) {
+                  setDeleteState((s) => cancelDeleteTarget(s));
+                }
+              }}
             >
+              <MotionDialogPanel
+                panelRef={deleteDialogRef}
+                role="alertdialog"
+                ariaLabelledBy="history-delete-dialog-title"
+                className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
+              >
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-700 dark:text-red-400">
                   <AlertTriangle className="h-5 w-5" />
@@ -513,10 +512,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   {deleteState.isDeleting ? 'Deleting...' : 'Delete Log Permanently'}
                 </button>
               </div>
-            </div>
-          </div>
+            </MotionDialogPanel>
+          </MotionBackdrop>
         );
       })()}
+      </AnimatePresence>
     </div>
   );
 };

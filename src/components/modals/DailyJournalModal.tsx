@@ -9,6 +9,7 @@ import {
   parseMoodFromNotes,
 } from '../../utils/habits';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 
 interface DailyJournalModalProps {
   tracker: Tracker;
@@ -73,18 +74,14 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="daily-journal-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="daily-journal-title"
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
@@ -239,7 +236,7 @@ export const DailyJournalModal: React.FC<DailyJournalModalProps> = ({
             {isSaving ? 'Saving...' : 'Save Reflection'}
           </button>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

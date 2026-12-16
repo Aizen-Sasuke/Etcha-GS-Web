@@ -3,6 +3,8 @@ import { useTheme } from '../theme/ThemeProvider';
 import { rgba } from '../theme/contrast';
 import { AIZEN_PACK_ASSETS } from '../theme/packAssets';
 import { WebGLMaterialCanvas } from './WebGLMaterialCanvas';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { shouldAnimateEffect } from '../utils/motion';
 
 export interface BackdropLoopDeps {
   shouldAnimate: boolean;
@@ -128,21 +130,16 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const flashRef = useRef<number>(0);
-  const [prefersReduced, setPrefersReduced] = useState<boolean>(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false
+  const prefersReduced = usePrefersReducedMotion();
+  const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? !document.hidden : true
   );
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = (e: MediaQueryListEvent) => setPrefersReduced(e.matches);
-    setPrefersReduced(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    if (typeof document === 'undefined') return;
+    const onVis = () => setIsPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
   const effect = theme.effect ?? 'none';
@@ -150,6 +147,14 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
   const packAsset = AIZEN_PACK_ASSETS[theme.id];
 
   const shouldAnimate = (ambientMotionEnabled || isAizenTouch) && !prefersReduced;
+  const driftActive = shouldAnimateEffect({
+    ambientMotionEnabled,
+    isAizenTouch,
+    prefersReduced,
+    paused,
+    isVisible: isPageVisible,
+    isInViewport: true,
+  });
   const useWebGL = theme.isGlass || isAizenTouch || effect !== 'none';
 
   useEffect(() => {
@@ -183,7 +188,11 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
     if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
     window.addEventListener('resize', resize);
 
-    const particles = Array.from({ length: scoped ? 20 : 34 }, (_, i) => ({
+    const compactViewport = !scoped && width > 0 && width < 640;
+    const particleCount = scoped ? 18 : compactViewport ? 22 : 34;
+    const rainCount = scoped ? 44 : compactViewport ? 56 : 92;
+
+    const particles = Array.from({ length: particleCount }, (_, i) => ({
       x: ((i * 97 + 13) % 100) / 100,
       y: ((i * 53 + 7) % 100) / 100,
       r: 2.6 + (i % 5) * 1.3,
@@ -191,7 +200,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
       phase: i * 0.85,
     }));
 
-    const raindrops = Array.from({ length: scoped ? 48 : 96 }, (_, i) => ({
+    const raindrops = Array.from({ length: rainCount }, (_, i) => ({
       x: ((i * 73 + 19) % 1000) / 1000,
       y: ((i * 137 + 31) % 1000) / 1000,
       len: 13 + (i % 6) * 5,
@@ -297,17 +306,40 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           const py = ((p.y * height + t * p.speed * 18) % (height + 40)) - 20;
           ctx.save();
           ctx.translate(px, py);
-          ctx.rotate(t * 0.2 + p.phase);
-          if (spriteImg && idx % 4 === 0) {
+          ctx.rotate(t * 0.18 + p.phase);
+          if (spriteImg && idx % 5 === 0) {
             ctx.globalAlpha = theme.isDark ? 0.3 : 0.4;
             const sz = p.r * 4.5;
             ctx.drawImage(spriteImg, -sz / 2, -sz / 2, sz, sz);
+          } else if (isFrostIce && idx % 2 === 0) {
+            // 6-spoke faceted frost dendrite
+            ctx.strokeStyle = rgba(
+              idx % 4 === 0 ? ambientHighlight : ambientTertiary,
+              theme.isDark ? 0.42 : 0.52
+            );
+            ctx.lineWidth = 1.25;
+            const s = p.r * 2.6;
+            for (let arm = 0; arm < 3; arm++) {
+              ctx.save();
+              ctx.rotate((arm * Math.PI) / 3);
+              ctx.beginPath();
+              ctx.moveTo(0, -s);
+              ctx.lineTo(0, s);
+              ctx.moveTo(-s * 0.28, -s * 0.52);
+              ctx.lineTo(0, -s * 0.72);
+              ctx.lineTo(s * 0.28, -s * 0.52);
+              ctx.moveTo(-s * 0.28, s * 0.52);
+              ctx.lineTo(0, s * 0.72);
+              ctx.lineTo(s * 0.28, s * 0.52);
+              ctx.stroke();
+              ctx.restore();
+            }
           } else {
             ctx.strokeStyle = rgba(
               idx % 2 === 0 ? ambientHighlight : ambientTertiary,
               theme.isDark ? 0.34 : isFrostIce ? 0.45 : 0.32
             );
-            ctx.lineWidth = isFrostIce ? 1.4 : 1.2;
+            ctx.lineWidth = isFrostIce ? 1.35 : 1.2;
             const s = p.r * (isFrostIce ? 2.5 : 2.2);
             ctx.beginPath();
             ctx.moveTo(0, -s);
@@ -336,10 +368,18 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
             ((p.y * height + t * p.speed * (isObsidian ? 60 : 42)) %
               (height + 40)) +
             20;
-          const radius = isObsidian ? p.r * 2.7 : p.r * 3.5;
-          const grad = ctx.createRadialGradient(px, py, 0, px, py, radius);
+          const radius = isObsidian ? p.r * 2.5 : p.r * 3.5;
           const col = idx % 2 === 0 ? ambientHighlight : ambientTertiary;
-          grad.addColorStop(0, rgba(col, isObsidian ? 0.65 : 0.42));
+          if (isObsidian && idx % 3 === 0) {
+            ctx.strokeStyle = rgba(col, 0.48);
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + Math.cos(t * 0.8 + p.phase) * 3, py + p.r * 3.4);
+            ctx.stroke();
+          }
+          const grad = ctx.createRadialGradient(px, py, 0, px, py, radius);
+          grad.addColorStop(0, rgba(col, isObsidian ? 0.7 : 0.42));
           grad.addColorStop(1, rgba(col, 0));
           ctx.fillStyle = grad;
           ctx.beginPath();
@@ -362,7 +402,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.fill();
         }
       } else if (effect === 'rain_lightning') {
-        if (shouldAnimate && t >= nextLightningSec) {
+        if (shouldAnimate && !paused && t >= nextLightningSec) {
           lightningStartSec = t;
           lightningSeed = Math.floor(t * 13) + 1;
           lightningXRatio = 0.2 + ((lightningSeed * 37) % 60) / 100;
@@ -371,7 +411,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
 
         const elapsedBolt = t - lightningStartSec;
         let flashIntensity = 0;
-        if (elapsedBolt >= 0 && elapsedBolt < 0.44) {
+        if (shouldAnimate && !paused && elapsedBolt >= 0 && elapsedBolt < 0.44) {
           if (elapsedBolt < 0.09) {
             flashIntensity = 0.94;
           } else if (elapsedBolt < 0.16) {
@@ -498,6 +538,14 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.beginPath();
           ctx.arc(px, py, rad, 0, Math.PI * 2);
           ctx.fill();
+
+          if (idx % 3 === 0) {
+            ctx.strokeStyle = 'rgba(254, 243, 199, 0.45)';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.arc(px, py, rad * 0.52, Math.PI * 1.1, Math.PI * 1.75);
+            ctx.stroke();
+          }
         });
         ctx.restore();
       } else if (effect === 'apocalyptic_ash') {
@@ -520,17 +568,26 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.fill();
         });
       } else if (effect === 'liquid_mercury') {
-        particles.slice(0, 14).forEach((p) => {
+        particles.slice(0, 14).forEach((p, idx) => {
           const px = (p.x * width + Math.sin(t * 0.35 + p.phase) * 32 + width) % width;
           const py = (p.y * height + Math.cos(t * 0.28 + p.phase) * 24 + height) % height;
-          const grad = ctx.createRadialGradient(px - 2, py - 2, 0, px, py, p.r * 3.0);
-          grad.addColorStop(0, 'rgba(255, 255, 255, 0.38)');
-          grad.addColorStop(0.5, 'rgba(148, 163, 184, 0.16)');
+          const rad = p.r * 3.0;
+          const grad = ctx.createRadialGradient(px - 2, py - 2, 0, px, py, rad);
+          grad.addColorStop(0, 'rgba(255, 255, 255, 0.46)');
+          grad.addColorStop(0.5, 'rgba(148, 163, 184, 0.2)');
           grad.addColorStop(1, 'rgba(148, 163, 184, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(px, py, p.r * 3.0, 0, Math.PI * 2);
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
           ctx.fill();
+
+          if (idx % 2 === 0) {
+            ctx.strokeStyle = 'rgba(248, 250, 252, 0.42)';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.arc(px, py, rad * 0.62, Math.PI * 1.15, Math.PI * 1.82);
+            ctx.stroke();
+          }
         });
       } else if (effect === 'bioluminescent') {
         particles.forEach((p, idx) => {
@@ -552,6 +609,16 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.beginPath();
           ctx.arc(px, py, r, 0, Math.PI * 2);
           ctx.fill();
+
+          if (idx % 5 === 0) {
+            const echoPhase = (t * 0.45 + p.phase) % 1;
+            const echoR = r * (0.8 + echoPhase * 2.2);
+            ctx.strokeStyle = `rgba(153, 246, 228, ${0.26 * (1 - echoPhase)})`;
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.arc(px, py, echoR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
         });
       } else if (effect === 'sakura_petals') {
         petals.forEach((pt) => {
@@ -567,12 +634,18 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           ctx.scale(1, 0.55 + 0.35 * Math.sin(t * 2 + pt.phase));
           ctx.fillStyle =
             pt.tone === 0
-              ? 'rgba(251, 207, 232, 0.7)'
+              ? 'rgba(251, 207, 232, 0.72)'
               : pt.tone === 1
-              ? 'rgba(244, 114, 182, 0.55)'
-              : 'rgba(249, 168, 212, 0.62)';
+              ? 'rgba(244, 114, 182, 0.56)'
+              : 'rgba(249, 168, 212, 0.64)';
+          const s = pt.size;
           ctx.beginPath();
-          ctx.ellipse(0, 0, pt.size, pt.size * 0.55, 0, 0, Math.PI * 2);
+          ctx.moveTo(0, s * 0.75);
+          ctx.bezierCurveTo(-s * 0.95, s * 0.25, -s * 0.75, -s * 0.85, -s * 0.22, -s * 0.65);
+          ctx.lineTo(0, -s * 0.35);
+          ctx.lineTo(s * 0.22, -s * 0.65);
+          ctx.bezierCurveTo(s * 0.75, -s * 0.85, s * 0.95, s * 0.25, 0, s * 0.75);
+          ctx.closePath();
           ctx.fill();
           ctx.restore();
         });
@@ -581,13 +654,23 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
           const twinkle = 0.25 + 0.75 * Math.abs(Math.sin(t * 1.3 + p.phase));
           const px = (p.x * width + Math.sin(t * 0.2 + p.phase) * 16 + width) % width;
           const py = (p.y * height + Math.cos(t * 0.2 + p.phase) * 16 + height) % height;
-          const s = 4.5 + (idx % 3) * 2;
-          ctx.fillStyle = `rgba(255, 255, 255, ${0.46 * twinkle})`;
+          const s = 5 + (idx % 3) * 2.2;
+          const inner = s * 0.24;
+          const palette = [
+            `rgba(103, 232, 249, ${0.52 * twinkle})`,
+            `rgba(216, 180, 254, ${0.52 * twinkle})`,
+            `rgba(249, 168, 212, ${0.52 * twinkle})`,
+          ];
+          ctx.fillStyle = palette[idx % 3];
           ctx.beginPath();
           ctx.moveTo(px, py - s);
-          ctx.lineTo(px + s * 0.6, py);
+          ctx.lineTo(px + inner, py - inner);
+          ctx.lineTo(px + s, py);
+          ctx.lineTo(px + inner, py + inner);
           ctx.lineTo(px, py + s);
-          ctx.lineTo(px - s * 0.6, py);
+          ctx.lineTo(px - inner, py + inner);
+          ctx.lineTo(px - s, py);
+          ctx.lineTo(px - inner, py - inner);
           ctx.closePath();
           ctx.fill();
         });
@@ -682,7 +765,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
       {/* Atmospheric Mesh Fallback / Accent Glaze */}
       <div
         className={`absolute -inset-[12%] ${
-          shouldAnimate && !paused ? 'ambient-drift-active' : ''
+          driftActive ? 'ambient-drift-active' : ''
         }`}
         style={{
           backgroundImage: `

@@ -5,6 +5,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { FONT_DEFINITIONS } from '../../theme/themes';
 import { rgba } from '../../theme/contrast';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 
 interface TypographyStudioModalProps {
   selectedFont: FontKey;
@@ -24,18 +25,14 @@ export const TypographyStudioModal: React.FC<TypographyStudioModalProps> = ({
     FONT_DEFINITIONS.find((f) => f.id === selectedFont) ?? FONT_DEFINITIONS[0];
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="typography-studio-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="typography-studio-title"
         className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
@@ -113,7 +110,7 @@ export const TypographyStudioModal: React.FC<TypographyStudioModalProps> = ({
             })}
           </div>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

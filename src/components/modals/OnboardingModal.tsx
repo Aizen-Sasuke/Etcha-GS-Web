@@ -17,6 +17,7 @@ import {
   STARTER_HABIT_TEMPLATES,
 } from '../../utils/onboarding';
 import { useDialogFocus } from '../../utils/a11y';
+import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 
 interface OnboardingModalProps {
   isReviewMode?: boolean;
@@ -82,18 +83,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5 backdrop-blur-sm"
       onClick={isReviewMode ? onDismissReview : undefined}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="onboarding-dialog-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="onboarding-dialog-title"
         className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
@@ -422,7 +419,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };

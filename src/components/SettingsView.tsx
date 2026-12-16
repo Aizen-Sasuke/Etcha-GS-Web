@@ -39,6 +39,8 @@ import {
   getNotificationPermissionStatus,
   NotificationPermissionState,
 } from '../utils/celebrations';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../utils/motion';
 
 interface SettingsViewProps {
   prefs: PreferencesMap;
@@ -111,28 +113,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
   }, []);
 
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
+
   const TogglePill: React.FC<{
     checked: boolean;
     onChange: (next: boolean) => void;
     label: string;
   }> = ({ checked, onChange, label }) => (
-    <button
+    <motion.button
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      whileTap={prefersReduced ? undefined : { scale: 0.94 }}
       onClick={() => onChange(!checked)}
       className="relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors"
       style={{
         backgroundColor: checked ? theme.primary : rgba(theme.border, 0.22),
       }}
     >
-      <span
-        className="h-5 w-5 rounded-full bg-white shadow transition-transform duration-150"
-        style={{
-          transform: checked ? 'translateX(20px)' : 'translateX(0px)',
-        }}
+      <motion.span
+        initial={false}
+        animate={{ x: checked ? 20 : 0 }}
+        transition={timings.microSpring}
+        className="h-5 w-5 rounded-full bg-white shadow"
       />
-    </button>
+    </motion.button>
   );
 
   return (

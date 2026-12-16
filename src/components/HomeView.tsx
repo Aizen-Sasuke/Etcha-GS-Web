@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
+  Award,
   BookOpen,
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -12,9 +13,11 @@ import {
   Plane,
   Plus,
   Snowflake,
+  Sparkles,
   Timer,
   Undo2,
   ArrowLeftRight,
+  X,
 } from 'lucide-react';
 import {
   CellShape,
@@ -43,6 +46,15 @@ import {
 } from '../utils/habits';
 import { CalendarCell } from './CalendarCell';
 import { useDialogFocus } from '../utils/a11y';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { CheckInFeedbackKind, getMotionTimings } from '../utils/motion';
+
+export interface CheckInFeedbackBanner {
+  id: number;
+  kind: CheckInFeedbackKind;
+  message: string;
+  milestoneValue: number | null;
+}
 
 interface HomeViewProps {
   trackers: Tracker[];
@@ -65,6 +77,8 @@ interface HomeViewProps {
   onSelectMoodToday: (emoji: string) => void;
   undoBanner: { trackerTitle: string; dateString: string } | null;
   onUndoLastCheckIn: () => void;
+  checkInFeedback?: CheckInFeedbackBanner | null;
+  onDismissFeedback?: () => void;
 }
 
 const TIME_FILTERS: { id: 'all' | TimeOfDay; label: string }[] = [
@@ -98,10 +112,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSelectMoodToday,
   undoBanner,
   onUndoLastCheckIn,
+  checkInFeedback,
+  onDismissFeedback,
 }) => {
-  const { theme, accentSafe, onPrimary } = useTheme();
+  const { theme, accentSafe, onPrimary, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const [timeFilter, setTimeFilter] = useState<'all' | TimeOfDay>('all');
   const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');
+  const [monthDirection, setMonthDirection] = useState<-1 | 1>(1);
   const [showMonthPicker, setShowMonthPicker] = useState(false);
   const monthPickerRef = useRef<HTMLDivElement>(null);
   useDialogFocus(monthPickerRef, showMonthPicker);
@@ -256,6 +275,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [current, entries, calendarMode, viewYear, viewMonth, todayStr]);
 
   const shiftMonth = (delta: number) => {
+    setMonthDirection(delta < 0 ? -1 : 1);
     const next = new Date(viewYear, viewMonth + delta, 1);
     setViewYear(next.getFullYear());
     setViewMonth(next.getMonth());
@@ -275,7 +295,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   if (!current || !currentMetrics) {
     return (
-      <div className="mx-auto max-w-2xl py-12 text-center">
+      <motion.div
+        initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={timings.dialogSpring}
+        className="mx-auto max-w-2xl py-12 text-center"
+      >
         <div className="rounded-3xl p-8 glass-card">
           <p className="text-3xl">🌱</p>
           <h2 className="mt-3 text-xl font-bold" style={{ color: theme.textPrimary }}>
@@ -284,15 +309,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <p className="mt-2 text-sm" style={{ color: theme.textSecondary }}>
             Create your first daily routine or habit to start building streaks.
           </p>
-          <button
+          <motion.button
+            whileHover={!prefersReduced ? { scale: 1.03, y: -1 } : undefined}
+            whileTap={!prefersReduced ? { scale: 0.96 } : undefined}
             onClick={() => onOpenHabitEditor(null)}
             className="theme-cta mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-semibold"
           >
             <Plus className="h-4 w-4" />
             Create First Habit
-          </button>
+          </motion.button>
         </div>
-      </div>
+      </motion.div>
     );
   }
 
@@ -357,17 +384,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <motion.div
             role="status"
             aria-live="polite"
-            initial={{ opacity: 0, y: -10, scale: 0.97 }}
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.96 }}
+            transition={timings.microSpring}
             className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 glass-elevated"
           >
             <span className="text-sm font-medium" style={{ color: theme.textPrimary }}>
               Logged {undoBanner.trackerTitle} for today
             </span>
             <motion.button
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.92 }}
+              whileHover={!prefersReduced ? { scale: 1.04 } : undefined}
+              whileTap={!prefersReduced ? { scale: 0.92 } : undefined}
               onClick={onUndoLastCheckIn}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
               style={{ backgroundColor: theme.primary, color: onPrimary }}
@@ -375,6 +403,61 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <Undo2 className="h-3.5 w-3.5" />
               Undo
             </motion.button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Check-in Milestone / Recovery / Goal / Relapse Feedback */}
+      <AnimatePresence>
+        {checkInFeedback && checkInFeedback.message && (
+          <motion.div
+            key={checkInFeedback.id}
+            role="status"
+            aria-live="polite"
+            initial={
+              prefersReduced
+                ? { opacity: 0 }
+                : checkInFeedback.kind === 'milestone'
+                ? { opacity: 0, y: -12, scale: 0.94 }
+                : { opacity: 0, y: -8, scale: 0.98 }
+            }
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.97 }}
+            transition={timings.microSpring}
+            className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 glass-elevated"
+            style={{
+              borderColor:
+                checkInFeedback.kind === 'milestone'
+                  ? '#F59E0B'
+                  : checkInFeedback.kind === 'relapse'
+                  ? rgba('#DC2626', 0.4)
+                  : rgba(habitAccent, 0.55),
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2.5 text-xs sm:text-sm font-semibold">
+              {checkInFeedback.kind === 'milestone' ? (
+                <Award className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+              ) : checkInFeedback.kind === 'recovery' ? (
+                <Sparkles className="h-4 w-4 shrink-0" style={{ color: accentSafe }} aria-hidden="true" />
+              ) : checkInFeedback.kind === 'goal_reached' ? (
+                <Flame className="h-4 w-4 shrink-0" style={{ color: habitAccentSafe }} aria-hidden="true" />
+              ) : null}
+              <span className="truncate" style={{ color: theme.textPrimary }}>
+                {checkInFeedback.message}
+              </span>
+            </div>
+            {onDismissFeedback && (
+              <motion.button
+                type="button"
+                whileTap={!prefersReduced ? { scale: 0.88 } : undefined}
+                onClick={onDismissFeedback}
+                aria-label="Dismiss check-in feedback"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg glass-subtle"
+                style={{ color: theme.textSecondary }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </motion.button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -732,16 +815,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   <motion.div
                     initial={false}
-                    animate={{ width: `${currentMetrics.strengthScore}%` }}
-                    className="theme-progress-fill h-full rounded-full"
-                    style={
-                      current.accentColor
+                    animate={{
+                      scaleX: Math.max(0, Math.min(1, currentMetrics.strengthScore / 100)),
+                    }}
+                    transition={timings.progressTransition}
+                    className="theme-progress-fill h-full w-full rounded-full"
+                    style={{
+                      transformOrigin: 'left center',
+                      ...(current.accentColor
                         ? {
                             backgroundColor: habitAccent,
                             backgroundImage: 'none',
                           }
-                        : undefined
-                    }
+                        : {}),
+                    }}
                   />
                 </div>
               </div>
@@ -1001,34 +1088,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 {calendarMode === 'month' && (
-                  <button
+                  <motion.button
+                    whileHover={!prefersReduced ? { scale: 1.06 } : undefined}
+                    whileTap={!prefersReduced ? { scale: 0.9 } : undefined}
+                    transition={timings.microSpring}
                     onClick={() => shiftMonth(-1)}
                     aria-label="Previous month"
                     className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
                     style={{ color: theme.textPrimary }}
                   >
                     <ChevronLeft className="h-4 w-4" />
-                  </button>
+                  </motion.button>
                 )}
 
-                <button
+                <motion.button
+                  whileHover={!prefersReduced ? { scale: 1.02 } : undefined}
+                  whileTap={!prefersReduced ? { scale: 0.96 } : undefined}
+                  transition={timings.microSpring}
                   onClick={() => calendarMode === 'month' && setShowMonthPicker(true)}
                   className="flex min-h-[40px] items-center gap-2 rounded-xl px-3 py-1.5 text-left glass-elevated"
                   style={{ color: theme.textPrimary }}
                 >
                   <CalendarIcon className="h-4 w-4" style={{ color: habitAccentSafe }} />
                   <span className="text-sm font-bold">{calendarDays.title}</span>
-                </button>
+                </motion.button>
 
                 {calendarMode === 'month' && (
-                  <button
+                  <motion.button
+                    whileHover={!prefersReduced ? { scale: 1.06 } : undefined}
+                    whileTap={!prefersReduced ? { scale: 0.9 } : undefined}
+                    transition={timings.microSpring}
                     onClick={() => shiftMonth(1)}
                     aria-label="Next month"
                     className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle"
                     style={{ color: theme.textPrimary }}
                   >
                     <ChevronRight className="h-4 w-4" />
-                  </button>
+                  </motion.button>
                 )}
               </div>
 
@@ -1039,7 +1135,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   {calendarDays.monthCount} logged
                 </span>
-                <button
+                <motion.button
+                  whileHover={!prefersReduced ? { scale: 1.03 } : undefined}
+                  whileTap={!prefersReduced ? { scale: 0.94 } : undefined}
+                  transition={timings.microSpring}
                   onClick={() =>
                     setCalendarMode((m) => (m === 'month' ? 'week' : 'month'))
                   }
@@ -1048,7 +1147,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" />
                   <span>{calendarMode === 'month' ? 'Week' : 'Month'}</span>
-                </button>
+                </motion.button>
               </div>
             </div>
 
@@ -1067,12 +1166,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
 
               {/* Calendar Grid */}
-              <AnimatePresence mode="wait">
+              <AnimatePresence mode="wait" custom={monthDirection}>
                 <motion.div
                   key={`${calendarDays.title}_${calendarMode}`}
-                  initial={{ opacity: 0, scale: 0.98, y: 6 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.98, y: -6 }}
+                  custom={monthDirection}
+                  initial={
+                    prefersReduced
+                      ? { opacity: 0 }
+                      : { opacity: 0, x: monthDirection * 18, scale: 0.985 }
+                  }
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  exit={
+                    prefersReduced
+                      ? { opacity: 0 }
+                      : { opacity: 0, x: monthDirection * -18, scale: 0.985 }
+                  }
+                  transition={{ duration: prefersReduced ? 0.01 : 0.18, ease: [0.16, 1, 0.3, 1] }}
                   className="grid grid-cols-7 gap-2"
                 >
                   {Array.from({ length: calendarDays.leadingBlanks ?? 0 }).map((_, idx) => (
@@ -1179,6 +1288,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={timings.backdropTransition}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
             onClick={() => setShowMonthPicker(false)}
           >
@@ -1188,9 +1298,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               aria-modal="true"
               aria-labelledby="month-picker-title"
               tabIndex={-1}
-              initial={{ opacity: 0, scale: 0.93, y: 14 }}
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 10 }}
+              transition={timings.dialogSpring}
               className="w-full max-w-sm rounded-3xl p-5 glass-modal space-y-4"
               onClick={(e) => e.stopPropagation()}
             >

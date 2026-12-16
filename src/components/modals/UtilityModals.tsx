@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { AlertTriangle, ArchiveRestore, Plane, Plus, Trash2, X } from 'lucide-react';
 import { MOOD_OPTIONS, PreferencesMap, Tracker } from '../../types/etcha';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -13,6 +14,11 @@ import {
   requestDeleteTarget,
   startConfirmDelete,
 } from '../../utils/deleteConfirmation';
+import {
+  MotionBackdrop,
+  MotionDialogPanel,
+  MotionFormDialogPanel,
+} from '../MotionPrimitives';
 
 /* 1. Archived Habits Modal */
 export const ArchivedHabitsModal: React.FC<{
@@ -42,18 +48,14 @@ export const ArchivedHabitsModal: React.FC<{
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [deleteState.isDeleting, deleteState.pendingTarget]);
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="archived-habits-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="archived-habits-title"
         className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl glass-modal"
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between border-b px-5 py-4"
@@ -122,26 +124,24 @@ export const ArchivedHabitsModal: React.FC<{
           )}
         </div>
 
-        {deleteState.pendingTarget && (() => {
-          const target = deleteState.pendingTarget;
-          return (
-            <div
-              className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-              onClick={() => {
-                if (!deleteState.isDeleting) {
-                  setDeleteState((s) => cancelDeleteTarget(s));
-                }
-              }}
-            >
-              <div
-                ref={alertDialogRef}
-                role="alertdialog"
-                aria-modal="true"
-                aria-labelledby="archived-delete-dialog-title"
-                tabIndex={-1}
-                className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
-                onClick={(e) => e.stopPropagation()}
+        <AnimatePresence>
+          {deleteState.pendingTarget && (() => {
+            const target = deleteState.pendingTarget;
+            return (
+              <MotionBackdrop
+                className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+                onClick={() => {
+                  if (!deleteState.isDeleting) {
+                    setDeleteState((s) => cancelDeleteTarget(s));
+                  }
+                }}
               >
+                <MotionDialogPanel
+                  panelRef={alertDialogRef}
+                  role="alertdialog"
+                  ariaLabelledBy="archived-delete-dialog-title"
+                  className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
+                >
                 <div className="flex items-start gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-500/15 text-red-700 dark:text-red-400">
                     <AlertTriangle className="h-5 w-5" />
@@ -207,12 +207,13 @@ export const ArchivedHabitsModal: React.FC<{
                     {deleteState.isDeleting ? 'Deleting...' : 'Delete Habit & History'}
                   </button>
                 </div>
-              </div>
-            </div>
+              </MotionDialogPanel>
+            </MotionBackdrop>
           );
         })()}
-      </div>
-    </div>
+        </AnimatePresence>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };
 
@@ -252,18 +253,14 @@ export const VacationModeModal: React.FC<{
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="vacation-modal-title"
-        tabIndex={-1}
+      <MotionDialogPanel
+        panelRef={dialogRef}
+        ariaLabelledBy="vacation-modal-title"
         className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -366,8 +363,8 @@ export const VacationModeModal: React.FC<{
             {isSaving ? 'Saving...' : 'Save Vacation'}
           </button>
         </div>
-      </div>
-    </div>
+      </MotionDialogPanel>
+    </MotionBackdrop>
   );
 };
 
@@ -414,19 +411,15 @@ export const PastLogModal: React.FC<{
   };
 
   return (
-    <div
+    <MotionBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <form
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="past-log-modal-title"
-        tabIndex={-1}
+      <MotionFormDialogPanel
+        formRef={dialogRef}
+        ariaLabelledBy="past-log-modal-title"
         onSubmit={handleSubmit}
         className="w-full max-w-md rounded-3xl p-5 glass-modal space-y-4"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <h2
@@ -572,7 +565,7 @@ export const PastLogModal: React.FC<{
             <span>{isSaving ? 'Saving...' : 'Save Log'}</span>
           </button>
         </div>
-      </form>
-    </div>
+      </MotionFormDialogPanel>
+    </MotionBackdrop>
   );
 };

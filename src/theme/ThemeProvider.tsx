@@ -276,22 +276,25 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
 
   // Pointer-reactive Fresnel catchlights (--pointer-x / --pointer-y) gated to refresh cadence
   useEffect(() => {
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
-
     const root = document.documentElement;
     root.style.setProperty('--pointer-x', '50%');
     root.style.setProperty('--pointer-y', '28%');
+
+    if (typeof window === 'undefined') return;
+    const mq =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
 
     let rafId = 0;
     let lastEmit = 0;
     let latestX = 0.5;
     let latestY = 0.28;
+    let reduced = Boolean(mq?.matches);
 
     const flush = (now: number) => {
       rafId = 0;
+      if (reduced) return;
       if (lastEmit !== 0 && now - lastEmit < frameIntervalMs * 0.85) {
         rafId = requestAnimationFrame(flush);
         return;
@@ -302,7 +305,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
+      if (reduced || window.innerWidth <= 0 || window.innerHeight <= 0) return;
       latestX = Math.max(0, Math.min(1, e.clientX / window.innerWidth));
       latestY = Math.max(0, Math.min(1, e.clientY / window.innerHeight));
       if (!rafId) {
@@ -310,9 +313,23 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       }
     };
 
+    const onReducedChange = (e: MediaQueryListEvent) => {
+      reduced = e.matches;
+      if (reduced) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        root.style.setProperty('--pointer-x', '50%');
+        root.style.setProperty('--pointer-y', '28%');
+      }
+    };
+
     window.addEventListener('pointermove', onPointerMove, { passive: true });
+    mq?.addEventListener('change', onReducedChange);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
+      mq?.removeEventListener('change', onReducedChange);
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [frameIntervalMs]);
@@ -388,6 +405,13 @@ export const PreviewThemeProvider: React.FC<PreviewThemeProviderProps> = ({
   }, []);
 
   const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
     const el = previewRootRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
