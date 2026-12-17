@@ -4,6 +4,7 @@ import {
   DEFAULT_PREFERENCES,
   setPreferencesBulk,
 } from '../db/database';
+import { isChunkLoadError } from '../utils/lazyWithRetry';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -115,6 +116,7 @@ export class ErrorBoundary extends React.Component<
 
     const message =
       this.state.error?.message || 'An unexpected rendering error occurred.';
+    const chunkFailure = isChunkLoadError(this.state.error);
 
     return (
       <div
@@ -127,12 +129,14 @@ export class ErrorBoundary extends React.Component<
               Recovery Mode
             </p>
             <h1 className="text-xl font-bold tracking-tight">
-              Something went wrong in Etcha
+              {chunkFailure
+                ? 'App view update or offline reload needed'
+                : 'Something went wrong in Etcha'}
             </h1>
             <p className="text-sm text-black/70 leading-relaxed">
-              Your habits and check-in history remain stored locally in IndexedDB. Try
-              resuming, resetting the active timer/theme preferences, or downloading an
-              emergency backup first.
+              {chunkFailure
+                ? 'A lazy-loaded view could not be fetched (either a newer version was deployed or your connection dropped before caching). Your habits remain safe in IndexedDB — tap Reload App to refresh.'
+                : 'Your habits and check-in history remain stored locally in IndexedDB. Try resuming, resetting the active timer/theme preferences, or downloading an emergency backup first.'}
             </p>
           </div>
 

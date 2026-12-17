@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Award, Flame, Sparkles, TrendingUp } from 'lucide-react';
 import { HabitEntry, PreferencesMap, Tracker } from '../types/etcha';
@@ -20,8 +20,9 @@ import {
 } from '../utils/habits';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import { getMotionTimings } from '../utils/motion';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
-const LazyInsightsPanel = lazy(() =>
+const LazyInsightsPanel = lazyWithRetry(() =>
   import('./InsightsPanel').then((m) => ({ default: m.InsightsPanel }))
 );
 

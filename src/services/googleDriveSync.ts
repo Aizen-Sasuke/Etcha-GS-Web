@@ -228,7 +228,7 @@ export async function uploadDriveBackup(
         description: 'Etcha Habit & Routine Tracker cross-device backup (v3)',
       };
 
-  const boundary = `etcha_sync_${Date.now()}`;
+  const boundary = `etcha_sync_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   const body =
     `--${boundary}\r\n` +
     `Content-Type: application/json; charset=UTF-8\r\n\r\n` +

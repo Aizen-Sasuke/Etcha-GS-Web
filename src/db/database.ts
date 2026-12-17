@@ -2532,10 +2532,11 @@ export function buildCsvExport(
   );
 
   const escapeCsv = (val: string) => {
-    if (/[",\n]/.test(val)) {
-      return `"${val.replace(/"/g, '""')}"`;
+    const safe = /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+    if (/[",\r\n]/.test(safe)) {
+      return `"${safe.replace(/"/g, '""')}"`;
     }
-    return val;
+    return safe;
   };
 
   const rows = ['date,habit_id,habit_title,type,count,notes,timestamp'];

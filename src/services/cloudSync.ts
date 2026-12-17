@@ -2,13 +2,16 @@ import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import {
   collection,
   doc,
+  DocumentData,
   getDoc,
   getDocs,
   limit,
   onSnapshot,
   query,
+  QueryDocumentSnapshot,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -180,7 +183,57 @@ function toSafeDeviceId(deviceId: string): string {
   return toSafeFirestoreId(deviceId || 'web_device', 'dev');
 }
 
-function sanitizeTrackerForCloud(tracker: Tracker, updatedAt: number, deviceId: string) {
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+function utf8CodePointByteLength(cp: number): number {
+  if (cp <= 0x7f) return 1;
+  if (cp <= 0x7ff) return 2;
+  if (cp <= 0xffff) return 3;
+  return 4;
+}
+
+export function truncateUtf8Bytes(input: string, maxBytes: number): string {
+  if (!input || maxBytes <= 0) return '';
+  if (utf8Encoder && input.length * 4 <= maxBytes) {
+    return input;
+  }
+  let bytes = 0;
+  let endIdx = 0;
+  for (let i = 0; i < input.length; ) {
+    const cp = input.codePointAt(i) ?? 0;
+    const step = cp > 0xffff ? 2 : 1;
+    const cpBytes = utf8CodePointByteLength(cp);
+    if (bytes + cpBytes > maxBytes) {
+      break;
+    }
+    bytes += cpBytes;
+    i += step;
+    endIdx = i;
+  }
+  return input.slice(0, endIdx);
+}
+
+export async function collectPaginatedDocs<TDoc>(
+  fetchPage: (cursor: TDoc | null, pageSize: number) => Promise<TDoc[]>,
+  pageSize: number,
+  maxPages = 100
+): Promise<TDoc[]> {
+  const safePageSize = Math.max(1, Math.floor(pageSize));
+  const all: TDoc[] = [];
+  let cursor: TDoc | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const batch = await fetchPage(cursor, safePageSize);
+    if (batch.length === 0) break;
+    all.push(...batch);
+    if (batch.length < safePageSize) break;
+    const nextCursor = batch[batch.length - 1];
+    if (nextCursor === cursor) break;
+    cursor = nextCursor;
+  }
+  return all;
+}
+
+export function sanitizeTrackerForCloud(tracker: Tracker, updatedAt: number, deviceId: string) {
   const pausedRanges = (tracker.pausedRanges ?? [])
     .filter((r) => isValidDateKey(r.start) && isValidDateKey(r.end))
     .slice(0, 500);
@@ -189,17 +242,19 @@ function sanitizeTrackerForCloud(tracker: Tracker, updatedAt: number, deviceId: 
     .slice(0, 1000);
 
   return {
-    id: tracker.id.slice(0, 128),
-    title: (tracker.title || 'Untitled Habit').slice(0, 200),
-    icon: (tracker.icon || '✨').slice(0, 32),
+    id: truncateUtf8Bytes(tracker.id, 128) || toSafeCloudTrackerDocId(tracker.id),
+    title: truncateUtf8Bytes(tracker.title || 'Untitled Habit', 200) || 'Untitled Habit',
+    icon: truncateUtf8Bytes(tracker.icon || '✨', 32) || '✨',
     sortOrder: Math.max(0, Math.min(100000, Math.floor(tracker.sortOrder || 0))),
-    accentColor: tracker.accentColor ? tracker.accentColor.slice(0, 32) : null,
+    accentColor: tracker.accentColor ? truncateUtf8Bytes(tracker.accentColor, 32) : null,
     type:
       tracker.type === 'bad' || tracker.type === 'misc' || tracker.type === 'good'
         ? tracker.type
         : 'good',
     frequencyType: normalizeFrequencyType(tracker.frequencyType),
-    targetDays: (tracker.targetDays || 'MON,TUE,WED,THU,FRI,SAT,SUN').slice(0, 64),
+    targetDays:
+      truncateUtf8Bytes(tracker.targetDays || 'MON,TUE,WED,THU,FRI,SAT,SUN', 64) ||
+      'MON,TUE,WED,THU,FRI,SAT,SUN',
     targetCount: Math.max(1, Math.min(1000, Math.floor(tracker.targetCount || 1))),
     timeOfDay:
       tracker.timeOfDay === 'morning' ||
@@ -211,7 +266,7 @@ function sanitizeTrackerForCloud(tracker: Tracker, updatedAt: number, deviceId: 
     weeklyTarget: Math.max(0, Math.min(7, Math.floor(tracker.weeklyTarget ?? 7))),
     isArchived: Boolean(tracker.isArchived),
     reminderEnabled: Boolean(tracker.reminderEnabled),
-    reminderTime: (tracker.reminderTime || '21:00').slice(0, 16),
+    reminderTime: truncateUtf8Bytes(tracker.reminderTime || '21:00', 16) || '21:00',
     pausedUntilDate:
       tracker.pausedUntilDate && isValidDateKey(tracker.pausedUntilDate)
         ? tracker.pausedUntilDate
@@ -307,11 +362,15 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
       try {
         const snap = await getDoc(userRef);
         const safeDevice = toSafeDeviceId(profile.deviceId);
+        const safeEmail = profile.email ? truncateUtf8Bytes(profile.email, 320) : null;
+        const safeDisplayName = profile.displayName
+          ? truncateUtf8Bytes(profile.displayName, 120)
+          : null;
         if (!snap.exists()) {
           await setDoc(userRef, {
             ownerId: user.uid,
-            email: profile.email ? profile.email.slice(0, 320) : null,
-            displayName: profile.displayName ? profile.displayName.slice(0, 120) : null,
+            email: safeEmail,
+            displayName: safeDisplayName,
             deviceId: safeDevice,
             lastSyncAt: profile.lastSyncAt,
             appVersion: 3,
@@ -320,8 +379,8 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
           });
         } else {
           await updateDoc(userRef, {
-            email: profile.email ? profile.email.slice(0, 320) : null,
-            displayName: profile.displayName ? profile.displayName.slice(0, 120) : null,
+            email: safeEmail,
+            displayName: safeDisplayName,
             deviceId: safeDevice,
             lastSyncAt: profile.lastSyncAt,
             appVersion: 3,
@@ -357,14 +416,22 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
         handleFirestoreError(error, OperationType.GET, `users/${uid}`);
       }
 
-      try {
-        const qTrackers = query(
-          collection(firestoreDb, 'users', uid, 'trackers'),
-          where('ownerId', '==', uid),
-          limit(1000)
+      const fetchCollectionDocs = (subcollection: string, pageSize: number) =>
+        collectPaginatedDocs<QueryDocumentSnapshot<DocumentData>>(
+          async (cursor, size) => {
+            const colRef = collection(firestoreDb, 'users', uid, subcollection);
+            const q = cursor
+              ? query(colRef, where('ownerId', '==', uid), startAfter(cursor), limit(size))
+              : query(colRef, where('ownerId', '==', uid), limit(size));
+            const snap = await getDocs(q);
+            return snap.docs;
+          },
+          pageSize
         );
-        const snap = await getDocs(qTrackers);
-        snap.forEach((docSnap) => {
+
+      try {
+        const docs = await fetchCollectionDocs('trackers', 1000);
+        for (const docSnap of docs) {
           const d = docSnap.data();
           const deleted = Boolean(d.deleted);
           const id = typeof d.id === 'string' && d.id ? d.id : docSnap.id;
@@ -377,24 +444,19 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
             deviceId: typeof d.deviceId === 'string' ? d.deviceId : '',
             tracker: deleted ? null : cloudDataToTracker(d, docSnap.id),
           });
-        });
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.LIST, `users/${uid}/trackers`);
       }
 
       try {
-        const qEntries = query(
-          collection(firestoreDb, 'users', uid, 'entries'),
-          where('ownerId', '==', uid),
-          limit(5000)
-        );
-        const snap = await getDocs(qEntries);
-        snap.forEach((docSnap) => {
+        const docs = await fetchCollectionDocs('entries', 2000);
+        for (const docSnap of docs) {
           const d = docSnap.data();
           const deleted = Boolean(d.deleted);
           const trackerId = typeof d.trackerId === 'string' ? d.trackerId : '';
           const dateString = typeof d.dateString === 'string' ? d.dateString : '';
-          if (!trackerId || !isValidDateKey(dateString)) return;
+          if (!trackerId || !isValidDateKey(dateString)) continue;
           const key = `${trackerId}__${dateString}`;
           entries.push({
             docId: docSnap.id,
@@ -420,19 +482,14 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
                   deviceId: typeof d.deviceId === 'string' ? d.deviceId : undefined,
                 },
           });
-        });
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.LIST, `users/${uid}/entries`);
       }
 
       try {
-        const qPrefs = query(
-          collection(firestoreDb, 'users', uid, 'preferences'),
-          where('ownerId', '==', uid),
-          limit(200)
-        );
-        const snap = await getDocs(qPrefs);
-        snap.forEach((docSnap) => {
+        const docs = await fetchCollectionDocs('preferences', 500);
+        for (const docSnap of docs) {
           const d = docSnap.data();
           const key = typeof d.key === 'string' ? d.key : docSnap.id;
           preferences.push({
@@ -443,7 +500,7 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
             updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : 0,
             deviceId: typeof d.deviceId === 'string' ? d.deviceId : '',
           });
-        });
+        }
       } catch (error) {
         handleFirestoreError(error, OperationType.LIST, `users/${uid}/preferences`);
       }
@@ -503,7 +560,7 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
         } else {
           await setDoc(docRef, {
             ownerId: user.uid,
-            id: trackerId.slice(0, 128),
+            id: truncateUtf8Bytes(trackerId, 128) || docId,
             title: 'Deleted Habit',
             icon: '🗑️',
             sortOrder: 0,
@@ -543,7 +600,7 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
       const safeDevice = toSafeDeviceId(deviceId);
       const notes =
         entry.notes !== null && entry.notes !== undefined
-          ? entry.notes.slice(0, 20000)
+          ? truncateUtf8Bytes(entry.notes, 20000)
           : null;
       const count = Math.max(0, Math.min(10000, Math.floor(entry.count || 0)));
       const timestamp = Number.isFinite(entry.timestamp) ? entry.timestamp : updatedAt;
@@ -567,7 +624,9 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
         } else {
           await setDoc(docRef, {
             ownerId: user.uid,
-            trackerId: entry.trackerId.slice(0, 128),
+            trackerId:
+              truncateUtf8Bytes(entry.trackerId, 128) ||
+              toSafeCloudTrackerDocId(entry.trackerId),
             dateString: entry.dateString,
             count,
             timestamp,
@@ -610,7 +669,8 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
         } else {
           await setDoc(docRef, {
             ownerId: user.uid,
-            trackerId: trackerId.slice(0, 128),
+            trackerId:
+              truncateUtf8Bytes(trackerId, 128) || toSafeCloudTrackerDocId(trackerId),
             dateString,
             count: 0,
             timestamp: deletedAt,
@@ -633,7 +693,7 @@ export function createFirestoreSyncTransport(): CloudSyncTransport {
       const path = `users/${user.uid}/preferences/${key}`;
       const docRef = doc(firestoreDb, 'users', user.uid, 'preferences', key);
       const safeDevice = toSafeDeviceId(deviceId);
-      const safeVal = String(value ?? '').slice(0, 5000);
+      const safeVal = truncateUtf8Bytes(String(value ?? ''), 5000);
       try {
         let shouldUpdate = existsInCloud;
         if (!shouldUpdate) {

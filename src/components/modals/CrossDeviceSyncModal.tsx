@@ -28,6 +28,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { rgba } from '../../theme/contrast';
 import { buildBackupPayload, parseBackupJson } from '../../db/database';
 import { cloudSyncManager } from '../../services/cloudSync';
+import { ensureCloudSyncLoaded } from '../../services/cloudSyncLoader';
 import { MotionBackdrop, MotionDialogPanel } from '../MotionPrimitives';
 import {
   CLOUD_BACKUP_FILENAME,
@@ -125,6 +126,7 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
 
   useEffect(() => {
     isMountedRef.current = true;
+    void ensureCloudSyncLoaded().catch(() => {});
     return () => {
       isMountedRef.current = false;
     };
@@ -970,8 +972,8 @@ export const CrossDeviceSyncModal: React.FC<CrossDeviceSyncModalProps> = ({
                       className="mx-auto max-w-md text-xs leading-relaxed"
                       style={{ color: theme.textSecondary }}
                     >
-                      Signing in with Google enables both automatic Firestore cloud sync and
-                      encrypted personal backups in Google Drive (Etcha only accesses files it creates).
+                      Signing in with Google enables automatic Firestore cloud sync and
+                      personal JSON backups in your private Google Drive (Etcha only accesses files it creates).
                     </p>
                   </div>
 

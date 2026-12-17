@@ -245,14 +245,18 @@ describe('Phase 8 — Performance & Bundle Architecture', () => {
 
   it('maintains code splitting, deferred startup checks, pagination, and canvas/WebGL optimizations', () => {
     const appSrc = readSource('src/App.tsx');
-    assert.match(appSrc, /lazy\(\(\)\s*=>\s*import\(['"]\.\/components\/AnalyticsView['"]\)/);
-    assert.match(appSrc, /lazy\(\(\)\s*=>\s*import\(['"]\.\/components\/HistoryView['"]\)/);
-    assert.match(appSrc, /lazy\(\(\)\s*=>\s*import\(['"]\.\/components\/SettingsView['"]\)/);
-    assert.match(appSrc, /lazy\(\(\)\s*=>\s*import\(['"]\.\/components\/modals\/ThemeStudioModal['"]\)/);
-    assert.match(appSrc, /import\(['"]\.\/services\/firebaseClient['"]\)/);
+    assert.match(appSrc, /lazy(?:WithRetry)?\(\(\)\s*=>\s*import\(['"]\.\/components\/AnalyticsView['"]\)/);
+    assert.match(appSrc, /lazy(?:WithRetry)?\(\(\)\s*=>\s*import\(['"]\.\/components\/HistoryView['"]\)/);
+    assert.match(appSrc, /lazy(?:WithRetry)?\(\(\)\s*=>\s*import\(['"]\.\/components\/SettingsView['"]\)/);
+    assert.match(appSrc, /lazy(?:WithRetry)?\(\(\)\s*=>\s*import\(['"]\.\/components\/modals\/ThemeStudioModal['"]\)/);
+    assert.match(appSrc, /from '\.\/services\/cloudSyncLoader'/);
+
+    const loaderSrc = readSource('src/services/cloudSyncLoader.ts');
+    assert.match(loaderSrc, /import\(['"]\.\/firebaseClient['"]\)/);
+    assert.match(loaderSrc, /import\(['"]\.\/cloudSync['"]\)/);
 
     const analyticsSrc = readSource('src/components/AnalyticsView.tsx');
-    assert.match(analyticsSrc, /lazy\(\(\)\s*=>\s*import\(['"]\.\/InsightsPanel['"]\)/);
+    assert.match(analyticsSrc, /lazy(?:WithRetry)?\(\(\)\s*=>\s*import\(['"]\.\/InsightsPanel['"]\)/);
     assert.ok(!analyticsSrc.includes('<motion.button\n                  key={cell.date}'));
 
     const historySrc = readSource('src/components/HistoryView.tsx');

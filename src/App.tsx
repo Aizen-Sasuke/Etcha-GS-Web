@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AnimationRefreshRate,
@@ -39,9 +39,17 @@ import {
   upsertHabitEntry,
 } from './db/database';
 import {
-  cloudSyncManager,
-  setCloudSyncDataAppliedListener,
-} from './services/cloudSync';
+  cancelCloudAccountSwitch,
+  confirmCloudAccountSwitch,
+  ensureCloudSyncLoaded,
+  getDeferredSyncSnapshot,
+  resolveCloudConflict,
+  setDeferredSyncDataAppliedListener,
+  startDeferredCloudSync,
+  stopDeferredCloudSync,
+  subscribeDeferredSync,
+  triggerCloudSyncNow,
+} from './services/cloudSyncLoader';
 import { ThemeProvider } from './theme/ThemeProvider';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { OpticalGlassFilters } from './components/OpticalGlassFilters';
@@ -71,75 +79,76 @@ import {
 } from './utils/onboarding';
 import { BurstIntensity, evaluateCheckInFeedback } from './utils/motion';
 import { usePrefersReducedMotion } from './hooks/usePrefersReducedMotion';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const AnalyticsView = lazy(() =>
+const AnalyticsView = lazyWithRetry(() =>
   import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
 );
-const HistoryView = lazy(() =>
+const HistoryView = lazyWithRetry(() =>
   import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
 );
-const SettingsView = lazy(() =>
+const SettingsView = lazyWithRetry(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
-const ThemeStudioModal = lazy(() =>
+const ThemeStudioModal = lazyWithRetry(() =>
   import('./components/modals/ThemeStudioModal').then((m) => ({
     default: m.ThemeStudioModal,
   }))
 );
-const TypographyStudioModal = lazy(() =>
+const TypographyStudioModal = lazyWithRetry(() =>
   import('./components/modals/TypographyStudioModal').then((m) => ({
     default: m.TypographyStudioModal,
   }))
 );
-const HabitEditorModal = lazy(() =>
+const HabitEditorModal = lazyWithRetry(() =>
   import('./components/modals/HabitEditorModal').then((m) => ({
     default: m.HabitEditorModal,
   }))
 );
-const DayDetailSheet = lazy(() =>
+const DayDetailSheet = lazyWithRetry(() =>
   import('./components/modals/DayDetailSheet').then((m) => ({
     default: m.DayDetailSheet,
   }))
 );
-const DailyJournalModal = lazy(() =>
+const DailyJournalModal = lazyWithRetry(() =>
   import('./components/modals/DailyJournalModal').then((m) => ({
     default: m.DailyJournalModal,
   }))
 );
-const FocusTimerSheet = lazy(() =>
+const FocusTimerSheet = lazyWithRetry(() =>
   import('./components/modals/FocusTimerSheet').then((m) => ({
     default: m.FocusTimerSheet,
   }))
 );
-const BackupModal = lazy(() =>
+const BackupModal = lazyWithRetry(() =>
   import('./components/modals/BackupModal').then((m) => ({ default: m.BackupModal }))
 );
-const CrossDeviceSyncModal = lazy(() =>
+const CrossDeviceSyncModal = lazyWithRetry(() =>
   import('./components/modals/CrossDeviceSyncModal').then((m) => ({
     default: m.CrossDeviceSyncModal,
   }))
 );
-const SupporterVaultModal = lazy(() =>
+const SupporterVaultModal = lazyWithRetry(() =>
   import('./components/modals/SupporterVaultModal').then((m) => ({
     default: m.SupporterVaultModal,
   }))
 );
-const OnboardingModal = lazy(() =>
+const OnboardingModal = lazyWithRetry(() =>
   import('./components/modals/OnboardingModal').then((m) => ({
     default: m.OnboardingModal,
   }))
 );
-const ArchivedHabitsModal = lazy(() =>
+const ArchivedHabitsModal = lazyWithRetry(() =>
   import('./components/modals/UtilityModals').then((m) => ({
     default: m.ArchivedHabitsModal,
   }))
 );
-const PastLogModal = lazy(() =>
+const PastLogModal = lazyWithRetry(() =>
   import('./components/modals/UtilityModals').then((m) => ({
     default: m.PastLogModal,
   }))
 );
-const VacationModeModal = lazy(() =>
+const VacationModeModal = lazyWithRetry(() =>
   import('./components/modals/UtilityModals').then((m) => ({
     default: m.VacationModeModal,
   }))
@@ -173,7 +182,7 @@ export default function App() {
   const feedbackTimerRef = useRef<number | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() =>
-    cloudSyncManager.getSnapshot()
+    getDeferredSyncSnapshot()
   );
   const checkInCoordinatorRef = useRef(createCheckInUndoCoordinator());
   const [undoState, setUndoState] = useState<UndoMutationRecord | null>(null);
@@ -243,8 +252,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    setCloudSyncDataAppliedListener(() => reloadFromDb({ seedOnEmpty: false }));
-    const unsubSync = cloudSyncManager.subscribe(setSyncStatus);
+    setDeferredSyncDataAppliedListener(() => reloadFromDb({ seedOnEmpty: false }));
+    const unsubSync = subscribeDeferredSync(setSyncStatus);
 
     void reloadFromDb({ seedOnEmpty: false })
       .then(async (data) => {
@@ -307,47 +316,21 @@ export default function App() {
           focusSessionRef.current = initialSession;
           setFocusSession(initialSession);
         }
-        cloudSyncManager.start();
+        void startDeferredCloudSync();
         setReady(true);
       })
       .catch((err) => {
         reportDbError(err, 'Unable to initialize local database.');
-        cloudSyncManager.start();
+        void startDeferredCloudSync();
         setReady(true);
       });
 
     return () => {
       unsubSync();
-      setCloudSyncDataAppliedListener(null);
-      cloudSyncManager.stop();
+      setDeferredSyncDataAppliedListener(null);
+      stopDeferredCloudSync();
     };
   }, [reloadFromDb, reportDbError]);
-
-  // Defer remote Firestore connection check until after local boot & first paint
-  useEffect(() => {
-    if (!ready) return;
-    let cancelled = false;
-    const runProbe = () => {
-      if (cancelled) return;
-      void import('./services/firebaseClient').then((m) => m.testFirestoreConnection());
-    };
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(runProbe, { timeout: 2500 });
-      return () => {
-        cancelled = true;
-        w.cancelIdleCallback?.(id);
-      };
-    }
-    const timer = window.setTimeout(runProbe, 1200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [ready]);
 
   // Detect incoming #etcha-sync=... URL hash from QR / link transfer
   useEffect(() => {
@@ -981,7 +964,10 @@ export default function App() {
   const handleOpenTypographyStudio = useCallback(() => setShowTypographyStudio(true), []);
   const handleOpenVacationModal = useCallback(() => setShowVacationModal(true), []);
   const handleOpenBackupModal = useCallback(() => setShowBackupModal(true), []);
-  const handleOpenSyncModal = useCallback(() => setShowSyncModal(true), []);
+  const handleOpenSyncModal = useCallback(() => {
+    void ensureCloudSyncLoaded().catch(() => {});
+    setShowSyncModal(true);
+  }, []);
   const handleOpenOnboardingReview = useCallback(() => setShowOnboardingReview(true), []);
   const handleOpenPastLogModal = useCallback(() => setShowPastLogModal(true), []);
 
@@ -1480,12 +1466,10 @@ export default function App() {
             <CrossDeviceSyncModal
               initialPreview={incomingSyncPreview}
               syncStatus={syncStatus}
-              onSyncNow={() => cloudSyncManager.syncNow({ force: true })}
-              onResolveConflict={(id, choice) =>
-                cloudSyncManager.resolveConflict(id, choice)
-              }
-              onConfirmAccountSwitch={() => cloudSyncManager.confirmAccountSwitch()}
-              onCancelAccountSwitch={() => cloudSyncManager.cancelAccountSwitch()}
+              onSyncNow={() => triggerCloudSyncNow({ force: true })}
+              onResolveConflict={(id, choice) => resolveCloudConflict(id, choice)}
+              onConfirmAccountSwitch={() => confirmCloudAccountSwitch()}
+              onCancelAccountSwitch={() => cancelCloudAccountSwitch()}
               onApplyImport={async (preview: ParsedBackupPreview, mode) => {
                 await applyBackupImport(preview.payload, mode);
                 await reloadFromDb();
