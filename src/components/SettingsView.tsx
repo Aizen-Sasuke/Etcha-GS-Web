@@ -64,7 +64,7 @@ interface SettingsViewProps {
   onRequestNotificationPermission: () => Promise<NotificationPermissionState>;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({
+export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   prefs,
   archivedCount,
   hasDemoHabit,
@@ -790,4 +790,4 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
     </div>
   );
-};
+});

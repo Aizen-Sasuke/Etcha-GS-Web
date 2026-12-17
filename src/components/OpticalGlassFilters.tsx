@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useTheme } from '../theme/ThemeProvider';
 
 export type NormalMapProfile =
   | 'squircle'
@@ -253,18 +254,39 @@ const OPTICAL_FILTERS: LensSpec[] = [
   },
 ];
 
-export const OpticalGlassFilters: React.FC = () => {
-  const maps = useMemo<Record<NormalMapProfile, string>>(() => {
-    return {
-      squircle: buildSnellNormalMapDataUrl('squircle', 0.145, 0.16, 1.52),
-      crystal_faceted: buildSnellNormalMapDataUrl('crystal_faceted', 0.165, 0.11, 1.58),
-      viscous_melt: buildSnellNormalMapDataUrl('viscous_melt', 0.16, 0.21, 1.49),
-      rain_condensation: buildSnellNormalMapDataUrl('rain_condensation', 0.155, 0.14, 1.36),
-      abyss_lens: buildSnellNormalMapDataUrl('abyss_lens', 0.18, 0.12, 1.62),
-    };
-  }, []);
+const NORMAL_MAP_CACHE: Partial<Record<NormalMapProfile, string>> = {};
 
-  if (!maps.squircle) return null;
+function getCachedNormalMap(profile: NormalMapProfile): string {
+  const existing = NORMAL_MAP_CACHE[profile];
+  if (existing !== undefined) return existing;
+  let url = '';
+  if (profile === 'squircle') url = buildSnellNormalMapDataUrl('squircle', 0.145, 0.16, 1.52);
+  else if (profile === 'crystal_faceted') url = buildSnellNormalMapDataUrl('crystal_faceted', 0.165, 0.11, 1.58);
+  else if (profile === 'viscous_melt') url = buildSnellNormalMapDataUrl('viscous_melt', 0.16, 0.21, 1.49);
+  else if (profile === 'rain_condensation') url = buildSnellNormalMapDataUrl('rain_condensation', 0.155, 0.14, 1.36);
+  else url = buildSnellNormalMapDataUrl('abyss_lens', 0.18, 0.12, 1.62);
+  NORMAL_MAP_CACHE[profile] = url;
+  return url;
+}
+
+export const OpticalGlassFilters: React.FC<{ forceActive?: boolean }> = React.memo(({
+  forceActive = false,
+}) => {
+  const { glassMode } = useTheme();
+  const active = glassMode === 'optical' || forceActive;
+
+  const maps = useMemo<Record<NormalMapProfile, string> | null>(() => {
+    if (!active) return null;
+    return {
+      squircle: getCachedNormalMap('squircle'),
+      crystal_faceted: getCachedNormalMap('crystal_faceted'),
+      viscous_melt: getCachedNormalMap('viscous_melt'),
+      rain_condensation: getCachedNormalMap('rain_condensation'),
+      abyss_lens: getCachedNormalMap('abyss_lens'),
+    };
+  }, [active]);
+
+  if (!maps || !maps.squircle) return null;
 
   return (
     <svg
@@ -398,4 +420,4 @@ export const OpticalGlassFilters: React.FC = () => {
       </defs>
     </svg>
   );
-};
+});

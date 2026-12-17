@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { hexToRgb } from '../theme/contrast';
 import { GlassMaterialVariant, ThemeEffect } from '../types/etcha';
 
@@ -298,7 +298,7 @@ function rgbVec3(hex: string): [number, number, number] {
   return [r / 255, g / 255, b / 255];
 }
 
-export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
+export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = React.memo(({
   materialVariant,
   effect,
   ambientStart,
@@ -314,26 +314,36 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const redrawRef = useRef<(() => void) | null>(null);
+  const syncStateRef = useRef<(() => void) | null>(null);
   const [supported, setSupported] = useState(true);
   const [restoreSeq, setRestoreSeq] = useState(0);
 
+  const mode = useMemo(
+    () => resolveModeInt(materialVariant, effect),
+    [materialVariant, effect]
+  );
+  const startVec = useMemo(() => rgbVec3(ambientStart), [ambientStart]);
+  const endVec = useMemo(() => rgbVec3(ambientEnd), [ambientEnd]);
+  const hiVec = useMemo(() => rgbVec3(ambientHighlight), [ambientHighlight]);
+  const terVec = useMemo(() => rgbVec3(ambientTertiary), [ambientTertiary]);
+
   const propsRef = useRef({
-    mode: resolveModeInt(materialVariant, effect),
-    start: rgbVec3(ambientStart),
-    end: rgbVec3(ambientEnd),
-    hi: rgbVec3(ambientHighlight),
-    ter: rgbVec3(ambientTertiary),
+    mode,
+    start: startVec,
+    end: endVec,
+    hi: hiVec,
+    ter: terVec,
     frameIntervalMs,
     animate,
     paused,
   });
 
   propsRef.current = {
-    mode: resolveModeInt(materialVariant, effect),
-    start: rgbVec3(ambientStart),
-    end: rgbVec3(ambientEnd),
-    hi: rgbVec3(ambientHighlight),
-    ter: rgbVec3(ambientTertiary),
+    mode,
+    start: startVec,
+    end: endVec,
+    hi: hiVec,
+    ter: terVec,
     frameIntervalMs,
     animate,
     paused,
@@ -443,13 +453,23 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
     window.addEventListener('resize', updateSize);
 
+    let pointerListening = false;
     const onMove = (e: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       pointer.tx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       pointer.ty = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / rect.height));
     };
-    window.addEventListener('pointermove', onMove, { passive: true });
+
+    const setPointerListening = (nextListening: boolean) => {
+      if (nextListening === pointerListening) return;
+      pointerListening = nextListening;
+      if (nextListening) {
+        window.addEventListener('pointermove', onMove, { passive: true });
+      } else {
+        window.removeEventListener('pointermove', onMove);
+      }
+    };
 
     let animId = 0;
     let lastDraw = 0;
@@ -496,7 +516,9 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
     };
 
     const syncLoopState = () => {
-      if (shouldRunLoop()) {
+      const running = shouldRunLoop();
+      setPointerListening(running);
+      if (running) {
         if (!animId) {
           lastDraw = 0;
           animId = requestAnimationFrame(draw);
@@ -512,6 +534,7 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
       }
     };
 
+    syncStateRef.current = syncLoopState;
     redrawRef.current = () => {
       if (isVisible && !contextLost) {
         renderSingleFrame(1200);
@@ -556,12 +579,13 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
 
     return () => {
       redrawRef.current = null;
+      syncStateRef.current = null;
       if (animId) cancelAnimationFrame(animId);
       if (ro) ro.disconnect();
       if (io) io.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', updateSize);
-      window.removeEventListener('pointermove', onMove);
+      setPointerListening(false);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       gl.deleteBuffer(buf);
@@ -569,7 +593,11 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, [scoped, animate, paused, flashRef, restoreSeq]);
+  }, [scoped, flashRef, restoreSeq]);
+
+  useEffect(() => {
+    syncStateRef.current?.();
+  }, [animate, paused]);
 
   useEffect(() => {
     if (!animate) {
@@ -594,4 +622,4 @@ export const WebGLMaterialCanvas: React.FC<WebGLMaterialCanvasProps> = ({
       className={`pointer-events-none h-full w-full ${className}`}
     />
   );
-};
+});

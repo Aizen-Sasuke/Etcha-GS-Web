@@ -33,7 +33,7 @@ interface InsightsPanelProps {
   onSelectTracker: (id: string) => void;
 }
 
-export const InsightsPanel: React.FC<InsightsPanelProps> = ({
+export const InsightsPanel: React.FC<InsightsPanelProps> = React.memo(({
   trackers,
   entries,
   prefs,
@@ -128,14 +128,11 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
     }
 
     return (
-      <motion.button
+      <button
         key={item.trackerId}
         type="button"
-        whileHover={!prefersReduced ? { x: 2 } : undefined}
-        whileTap={!prefersReduced ? { scale: 0.985 } : undefined}
-        transition={timings.microSpring}
         onClick={() => onSelectTracker(item.trackerId)}
-        className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-colors"
+        className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-left transition-all duration-150 hover:translate-x-0.5 active:scale-[0.99] motion-reduce:transition-none motion-reduce:transform-none"
         style={{
           backgroundColor: isSelected
             ? rgba(habitAccent, theme.isDark ? 0.16 : 0.1)
@@ -173,7 +170,7 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
             {deltaText}
           </span>
         </div>
-      </motion.button>
+      </button>
     );
   };
 
@@ -435,18 +432,31 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
                         pct === null
                           ? `${m.label}: Paused / Inactive (${m.pausedDays} paused day${m.pausedDays === 1 ? '' : 's'})`
                           : `${m.label}${m.isPartialCurrentMonth ? ' (in progress)' : ''}: ${pct}% (${m.hits}/${m.scheduled} scheduled${m.pausedDays > 0 ? ` · ${m.pausedDays} paused` : ''})`;
+                      const animateBars = !prefersReduced && activeMonthlyTrends.length <= 24;
+                      const barStyle = {
+                        transformOrigin: 'bottom',
+                        height: `${barHeight}%`,
+                        backgroundColor:
+                          pct === null
+                            ? rgba(theme.border, 0.16)
+                            : isAvoidance && trendScope === 'habit' && pct < 70
+                            ? rgba('#DC2626', 0.78)
+                            : rgba(habitAccent, pct >= 75 ? 0.92 : pct >= 45 ? 0.62 : 0.38),
+                        border:
+                          pct === null
+                            ? `1px dashed ${rgba(theme.border, 0.38)}`
+                            : undefined,
+                      };
 
                       return (
-                        <motion.button
+                        <button
                           key={m.monthKey}
                           type="button"
-                          whileHover={!prefersReduced ? { y: -2 } : undefined}
-                          whileTap={!prefersReduced ? { scale: 0.95 } : undefined}
                           onClick={() => setSelectedPeriodInfo(detailStr)}
                           onFocus={() => setSelectedPeriodInfo(detailStr)}
                           title={detailStr}
                           aria-label={detailStr}
-                          className="flex h-full min-w-[34px] flex-1 flex-col items-center gap-1.5 rounded-lg p-0.5 text-center"
+                          className="flex h-full min-w-[34px] flex-1 flex-col items-center gap-1.5 rounded-lg p-0.5 text-center transition-transform duration-150 hover:-translate-y-0.5 active:scale-95 motion-reduce:transition-none motion-reduce:transform-none"
                         >
                           <span
                             className="h-4 text-[10px] font-semibold tabular-nums leading-4"
@@ -455,34 +465,21 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
                             {pct === null ? '—' : `${pct}%`}
                           </span>
                           <div className="flex w-full flex-1 items-end">
-                            <motion.div
-                              initial={prefersReduced ? false : { scaleY: 0, opacity: 0.4 }}
-                              animate={{ scaleY: 1, opacity: 1 }}
-                              transition={
-                                prefersReduced
-                                  ? { duration: 0.01 }
-                                  : {
-                                      delay: Math.min(idx * 0.018, 0.28),
-                                      duration: 0.28,
-                                      ease: [0.16, 1, 0.3, 1],
-                                    }
-                              }
-                              className="w-full rounded-t-lg"
-                              style={{
-                                transformOrigin: 'bottom',
-                                height: `${barHeight}%`,
-                                backgroundColor:
-                                  pct === null
-                                    ? rgba(theme.border, 0.16)
-                                    : isAvoidance && trendScope === 'habit' && pct < 70
-                                    ? rgba('#DC2626', 0.78)
-                                    : rgba(habitAccent, pct >= 75 ? 0.92 : pct >= 45 ? 0.62 : 0.38),
-                                border:
-                                  pct === null
-                                    ? `1px dashed ${rgba(theme.border, 0.38)}`
-                                    : undefined,
-                              }}
-                            />
+                            {animateBars ? (
+                              <motion.div
+                                initial={{ scaleY: 0, opacity: 0.4 }}
+                                animate={{ scaleY: 1, opacity: 1 }}
+                                transition={{
+                                  delay: Math.min(idx * 0.018, 0.28),
+                                  duration: 0.28,
+                                  ease: [0.16, 1, 0.3, 1],
+                                }}
+                                className="w-full rounded-t-lg"
+                                style={barStyle}
+                              />
+                            ) : (
+                              <div className="w-full rounded-t-lg" style={barStyle} />
+                            )}
                           </div>
                           <span
                             className="text-[10px] font-medium whitespace-nowrap"
@@ -490,7 +487,7 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
                           >
                             {m.label}
                           </span>
-                        </motion.button>
+                        </button>
                       );
                     })}
                   </div>
@@ -923,4 +920,4 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
       </div>
     </motion.div>
   );
-};
+});

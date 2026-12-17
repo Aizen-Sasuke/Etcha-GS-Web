@@ -32,13 +32,17 @@ import { useTheme } from '../theme/ThemeProvider';
 import { accentOnSurface, contrastOn, rgba } from '../theme/contrast';
 import {
   addDays,
+  buildFrozenEpochSet,
+  buildPauseChecker,
+  buildScheduleChecker,
   computeTrackerMetrics,
-  formatDateKey,
+  dateKeyToEpochDay,
   getEffectiveTodayDate,
   getStartOfWeek,
+  getVacationEpochBounds,
+  groupEntriesByTracker,
   isDateInVacation,
   isFrozenOnDate,
-  isScheduledOnDate,
   isTrackerPausedOnDate,
   pad2,
   parseDateKey,
@@ -91,7 +95,7 @@ const TIME_FILTERS: { id: 'all' | TimeOfDay; label: string }[] = [
 
 const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export const HomeView: React.FC<HomeViewProps> = ({
+export const HomeView: React.FC<HomeViewProps> = React.memo(({
   trackers,
   archivedCount,
   entries,
@@ -162,18 +166,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [habitAccent, theme.card, theme.textPrimary]
   );
 
-  const currentMetrics = useMemo(() => {
-    if (!current) return null;
-    return computeTrackerMetrics(current, entries, prefs);
-  }, [current, entries, prefs]);
+  const entriesByTracker = useMemo(
+    () => groupEntriesByTracker(entries),
+    [entries]
+  );
 
-  // Routine Queue summary for today
+  const currentEntries = useMemo(
+    () => (current ? entriesByTracker.get(current.id) ?? [] : []),
+    [current, entriesByTracker]
+  );
+
+  const frozenSet = useMemo(() => buildFrozenEpochSet(prefs), [prefs]);
+  const vacationBounds = useMemo(() => getVacationEpochBounds(prefs), [prefs]);
+
+  // Routine Queue summary for today (O(T + E) using pre-grouped entries)
   const routineQueue = useMemo(() => {
+    const todayEpoch = dateKeyToEpochDay(todayStr);
+    const vacation =
+      vacationBounds !== null &&
+      todayEpoch >= vacationBounds.start &&
+      todayEpoch <= vacationBounds.end;
+    const metricsMap = new Map<string, ReturnType<typeof computeTrackerMetrics>>();
+
     const list = activeTrackers.map((t) => {
-      const m = computeTrackerMetrics(t, entries, prefs);
-      const scheduled = isScheduledOnDate(t, todayStr);
-      const paused = isTrackerPausedOnDate(t, todayStr);
-      const vacation = isDateInVacation(todayStr, prefs);
+      const tEntries = entriesByTracker.get(t.id) ?? [];
+      const m = computeTrackerMetrics(t, tEntries, prefs, todayStr);
+      metricsMap.set(t.id, m);
+      const scheduled = buildScheduleChecker(t)(todayEpoch);
+      const paused = buildPauseChecker(t)(todayEpoch);
       return { tracker: t, metrics: m, scheduled, paused, vacation };
     });
     const scheduledItems = list.filter((item) => item.scheduled && !item.paused && !item.vacation);
@@ -182,39 +202,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
         ? item.metrics.todayCount === 0
         : item.metrics.isCompletedToday
     ).length;
-    return { list, completedCount, totalScheduled: scheduledItems.length };
-  }, [activeTrackers, entries, prefs, todayStr]);
+    return { list, completedCount, totalScheduled: scheduledItems.length, metricsMap };
+  }, [activeTrackers, entriesByTracker, prefs, todayStr, vacationBounds]);
+
+  const currentMetrics = useMemo(() => {
+    if (!current) return null;
+    const cached = routineQueue.metricsMap.get(current.id);
+    if (cached) return cached;
+    return computeTrackerMetrics(current, currentEntries, prefs, todayStr);
+  }, [current, currentEntries, prefs, routineQueue.metricsMap, todayStr]);
 
   // Today entry for current habit
   const currentTodayEntry = useMemo(() => {
     if (!current) return null;
-    return (
-      entries.find(
-        (e) => e.trackerId === current.id && e.dateString === todayStr
-      ) ?? null
-    );
-  }, [current, entries, todayStr]);
+    return currentEntries.find((e) => e.dateString === todayStr) ?? null;
+  }, [current, currentEntries, todayStr]);
 
   const currentTodayMood = useMemo(
     () => parseMoodFromNotes(currentTodayEntry?.notes).mood,
     [currentTodayEntry]
   );
 
-  // Calendar grid generation
+  // Calendar grid generation with pre-built schedule/pause/freeze/vacation checkers
   const calendarDays = useMemo(() => {
-    if (!current) return { days: [], monthCount: 0, title: '' };
+    if (!current) return { days: [], monthCount: 0, title: '', leadingBlanks: 0 };
 
     const entryMap = new Map<string, HabitEntry>();
-    for (const e of entries) {
-      if (e.trackerId === current.id) {
-        entryMap.set(e.dateString, e);
-      }
+    for (const e of currentEntries) {
+      entryMap.set(e.dateString, e);
     }
+
+    const isScheduled = buildScheduleChecker(current);
+    const isPaused = buildPauseChecker(current);
+    const isVacationDay = (epoch: number) =>
+      vacationBounds !== null &&
+      epoch >= vacationBounds.start &&
+      epoch <= vacationBounds.end;
 
     if (calendarMode === 'week') {
       const weekStart = getStartOfWeek(todayStr);
       const days = Array.from({ length: 7 }, (_, i) => {
         const ds = addDays(weekStart, i);
+        const epoch = dateKeyToEpochDay(ds);
         const d = parseDateKey(ds);
         const entry = entryMap.get(ds);
         const parsed = parseMoodFromNotes(entry?.notes);
@@ -226,6 +255,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           hasNotes: Boolean(parsed.text.trim()),
           isFuture: ds > todayStr,
           isToday: ds === todayStr,
+          isScheduled: isScheduled(epoch),
+          isFrozen: frozenSet.has(epoch),
+          isVacation: isVacationDay(epoch),
+          isPaused: isPaused(epoch),
         };
       });
       const monthCount = days.filter((d) => d.count > 0).length;
@@ -247,11 +280,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const jsDow = firstDay.getDay();
     const leadingBlanks = jsDow === 0 ? 6 : jsDow - 1;
     const prefix = `${viewYear}-${pad2(viewMonth + 1)}`;
+    const firstEpoch = dateKeyToEpochDay(`${prefix}-01`);
 
     let monthCount = 0;
     const days = Array.from({ length: daysInMonth }, (_, i) => {
       const dayNum = i + 1;
       const ds = `${prefix}-${pad2(dayNum)}`;
+      const epoch = firstEpoch + i;
       const entry = entryMap.get(ds);
       const count = entry?.count ?? 0;
       if (count > 0) monthCount++;
@@ -264,6 +299,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         hasNotes: Boolean(parsed.text.trim()),
         isFuture: ds > todayStr,
         isToday: ds === todayStr,
+        isScheduled: isScheduled(epoch),
+        isFrozen: frozenSet.has(epoch),
+        isVacation: isVacationDay(epoch),
+        isPaused: isPaused(epoch),
       };
     });
 
@@ -272,7 +311,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
       year: 'numeric',
     });
     return { days, monthCount, title, leadingBlanks };
-  }, [current, entries, calendarMode, viewYear, viewMonth, todayStr]);
+  }, [current, currentEntries, calendarMode, viewYear, viewMonth, todayStr, frozenSet, vacationBounds]);
+
+  const recentNotes = useMemo(() => {
+    if (!currentEntries.length) return [];
+    return currentEntries
+      .filter((e) => e.notes && e.notes.trim())
+      .sort((a, b) => b.dateString.localeCompare(a.dateString))
+      .slice(0, 3)
+      .map((note) => ({
+        note,
+        parsed: parseMoodFromNotes(note.notes),
+      }));
+  }, [currentEntries]);
 
   const shiftMonth = (delta: number) => {
     setMonthDirection(delta < 0 ? -1 : 1);
@@ -1196,10 +1247,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       targetCount={current.targetCount}
                       isToday={day.isToday}
                       isFuture={day.isFuture}
-                      isScheduled={isScheduledOnDate(current, day.dateString)}
-                      isFrozen={isFrozenOnDate(day.dateString, prefs)}
-                      isVacation={isDateInVacation(day.dateString, prefs)}
-                      isPaused={isTrackerPausedOnDate(current, day.dateString)}
+                      isScheduled={day.isScheduled}
+                      isFrozen={day.isFrozen}
+                      isVacation={day.isVacation}
+                      isPaused={day.isPaused}
                       isBadHabit={current.type === 'bad'}
                       moodEmoji={day.moodEmoji}
                       hasNotes={day.hasNotes}
@@ -1237,46 +1288,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </div>
 
-            {(() => {
-              const recentNotes = entries
-                .filter((e) => e.trackerId === current.id && e.notes && e.notes.trim())
-                .sort((a, b) => b.dateString.localeCompare(a.dateString))
-                .slice(0, 3);
-              if (recentNotes.length === 0) {
-                return (
-                  <p className="text-xs py-1" style={{ color: theme.textSecondary }}>
-                    No journal reflections logged yet for {current.title}. Click Write Today to add your first note.
-                  </p>
-                );
-              }
-              return (
-                <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-3">
-                  {recentNotes.map((note) => {
-                    const parsed = parseMoodFromNotes(note.notes);
-                    return (
-                      <motion.button
-                        key={`${note.dateString}_${note.id ?? ''}`}
-                        whileHover={{ scale: 1.02, y: -2 }}
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() => onOpenDayDetail(current, note.dateString)}
-                        className="flex flex-col items-start rounded-2xl p-3 text-left glass-subtle"
-                      >
-                        <div className="flex w-full items-center justify-between text-[11px] font-semibold" style={{ color: theme.textSecondary }}>
-                          <span>{note.dateString}</span>
-                          {parsed.mood && <span>{parsed.mood}</span>}
-                        </div>
-                        <p
-                          className="mt-1.5 line-clamp-2 text-xs leading-relaxed"
-                          style={{ color: theme.textPrimary }}
-                        >
-                          {parsed.text.trim() || 'Mood logged'}
-                        </p>
-                      </motion.button>
-                    );
-                  })}
-                </div>
-              );
-            })()}
+            {recentNotes.length === 0 ? (
+              <p className="text-xs py-1" style={{ color: theme.textSecondary }}>
+                No journal reflections logged yet for {current.title}. Click Write Today to add your first note.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-3">
+                {recentNotes.map(({ note, parsed }) => (
+                  <motion.button
+                    key={`${note.dateString}_${note.id ?? ''}`}
+                    whileHover={{ scale: 1.02, y: -2 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => onOpenDayDetail(current, note.dateString)}
+                    className="flex flex-col items-start rounded-2xl p-3 text-left glass-subtle"
+                  >
+                    <div className="flex w-full items-center justify-between text-[11px] font-semibold" style={{ color: theme.textSecondary }}>
+                      <span>{note.dateString}</span>
+                      {parsed.mood && <span>{parsed.mood}</span>}
+                    </div>
+                    <p
+                      className="mt-1.5 line-clamp-2 text-xs leading-relaxed"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      {parsed.text.trim() || 'Mood logged'}
+                    </p>
+                  </motion.button>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       </div>
@@ -1377,4 +1416,4 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </AnimatePresence>
     </div>
   );
-};
+});

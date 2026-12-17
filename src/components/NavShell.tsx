@@ -45,7 +45,7 @@ const NAV_ITEMS: { id: MainTab; label: string; icon: React.ComponentType<{ class
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export const NavShell: React.FC<NavShellProps> = ({
+export const NavShell: React.FC<NavShellProps> = React.memo(({
   activeTab,
   onSelectTab,
   onNewHabit,
@@ -432,4 +432,4 @@ export const NavShell: React.FC<NavShellProps> = ({
       </AnimatePresence>
     </div>
   );
-};
+});

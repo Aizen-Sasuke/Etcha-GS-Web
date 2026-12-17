@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Award, Flame, Sparkles, TrendingUp } from 'lucide-react';
 import { HabitEntry, PreferencesMap, Tracker } from '../types/etcha';
@@ -6,19 +6,24 @@ import { useTheme } from '../theme/ThemeProvider';
 import { accentOnSurface, contrastOn, rgba } from '../theme/contrast';
 import {
   addDays,
+  buildPauseChecker,
   computeCorrelationInsights,
   computeTrackerConsistency,
   computeTrackerMetrics,
   DAILY_MILESTONES,
+  dateKeyToEpochDay,
   getEffectiveTodayDate,
   getTrackerStartDate,
-  isTrackerPausedOnDate,
+  isValidDateKey,
   parseDateKey,
   WEEKLY_MILESTONES,
 } from '../utils/habits';
-import { InsightsPanel } from './InsightsPanel';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import { getMotionTimings } from '../utils/motion';
+
+const LazyInsightsPanel = lazy(() =>
+  import('./InsightsPanel').then((m) => ({ default: m.InsightsPanel }))
+);
 
 interface AnalyticsViewProps {
   trackers: Tracker[];
@@ -28,7 +33,7 @@ interface AnalyticsViewProps {
   onSelectTracker: (id: string) => void;
 }
 
-export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   trackers,
   entries,
   prefs,
@@ -66,26 +71,37 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     4.5
   );
 
+  const currentEntries = useMemo(() => {
+    if (!current) return [];
+    return entries.filter((e) => e.trackerId === current.id);
+  }, [current, entries]);
+
   const metrics = useMemo(() => {
     if (!current) return null;
-    return computeTrackerMetrics(current, entries, prefs);
-  }, [current, entries, prefs]);
+    return computeTrackerMetrics(current, currentEntries, prefs, todayStr);
+  }, [current, currentEntries, prefs, todayStr]);
 
   const trackerStartDate = useMemo(() => {
     if (!current) return todayStr;
-    return getTrackerStartDate(current, entries, todayStr);
-  }, [current, entries, todayStr]);
+    return getTrackerStartDate(current, currentEntries, todayStr);
+  }, [current, currentEntries, todayStr]);
+
+  const isPausedChecker = useMemo(
+    () => (current ? buildPauseChecker(current) : () => false),
+    [current]
+  );
 
   const trackerEntries = useMemo(() => {
     if (!current) return [];
-    return entries.filter(
+    const todayEpoch = dateKeyToEpochDay(todayStr);
+    return currentEntries.filter(
       (e) =>
-        e.trackerId === current.id &&
         e.count > 0 &&
-        e.dateString <= todayStr &&
-        !isTrackerPausedOnDate(current, e.dateString)
+        isValidDateKey(e.dateString) &&
+        dateKeyToEpochDay(e.dateString) <= todayEpoch &&
+        !isPausedChecker(dateKeyToEpochDay(e.dateString))
     );
-  }, [current, entries, todayStr]);
+  }, [current, currentEntries, isPausedChecker, todayStr]);
 
   const scopedEntries = useMemo(() => {
     if (rangeMode === 'all') return trackerEntries;
@@ -123,13 +139,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
   // Current Month Consistency (respecting habit creation date, schedule, and paused dates)
   const monthConsistency = useMemo(() => {
-    if (!current) return { pct: 0, hits: 0, scheduled: 0, eligibleDays: 0, pausedDays: 0 };
+    if (!current || subTab !== 'overview') {
+      return { pct: 0, hits: 0, scheduled: 0, eligibleDays: 0, pausedDays: 0 };
+    }
     const monthStart = `${todayStr.slice(0, 7)}-01`;
-    return computeTrackerConsistency(current, entries, prefs, monthStart, todayStr, todayStr);
-  }, [current, entries, prefs, todayStr]);
+    return computeTrackerConsistency(
+      current,
+      currentEntries,
+      prefs,
+      monthStart,
+      todayStr,
+      todayStr
+    );
+  }, [current, currentEntries, prefs, subTab, todayStr]);
 
-  // 365-Day Heatmap (53 columns x 7 rows)
+  // 365-Day Heatmap (53 columns x 7 rows) — computed only when heatmap tab is active
   const heatmap = useMemo(() => {
+    if (subTab !== 'heatmap') {
+      return { weeks: [], activeDays365: 0, totalCount365: 0, cleanDays365: 0 };
+    }
     const map = new Map<string, number>();
     for (const e of trackerEntries) {
       map.set(e.dateString, (map.get(e.dateString) ?? 0) + e.count);
@@ -139,6 +167,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     const startDow = parseDateKey(start365).getDay(); // 0=Sun..6=Sat
     const mondayOffset = startDow === 0 ? 6 : startDow - 1;
     const gridStart = addDays(start365, -mondayOffset);
+    const start365Epoch = dateKeyToEpochDay(start365);
+    const todayEpoch = dateKeyToEpochDay(todayStr);
+    const startDateEpoch = dateKeyToEpochDay(trackerStartDate);
 
     const weeks: {
       date: string;
@@ -148,6 +179,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       isBeforeStart: boolean;
     }[][] = [];
     let cursor = gridStart;
+    let cursorEpoch = dateKeyToEpochDay(gridStart);
     let activeDays365 = 0;
     let totalCount365 = 0;
     let cleanDays365 = 0;
@@ -161,9 +193,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         isBeforeStart: boolean;
       }[] = [];
       for (let r = 0; r < 7; r++) {
-        const inRange = cursor >= start365 && cursor <= todayStr;
-        const isPaused = Boolean(current && inRange && isTrackerPausedOnDate(current, cursor));
-        const isBeforeStart = inRange && cursor < trackerStartDate;
+        const inRange = cursorEpoch >= start365Epoch && cursorEpoch <= todayEpoch;
+        const isPaused = Boolean(current && inRange && isPausedChecker(cursorEpoch));
+        const isBeforeStart = inRange && cursorEpoch < startDateEpoch;
         const count = inRange && !isPaused ? map.get(cursor) ?? 0 : 0;
         if (inRange && !isPaused && !isBeforeStart) {
           if (count > 0) {
@@ -175,18 +207,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         }
         col.push({ date: cursor, count, inRange, isPaused, isBeforeStart });
         cursor = addDays(cursor, 1);
+        cursorEpoch += 1;
       }
       weeks.push(col);
-      if (cursor > todayStr) break;
+      if (cursorEpoch > todayEpoch) break;
     }
 
     return { weeks, activeDays365, totalCount365, cleanDays365 };
-  }, [current, trackerEntries, trackerStartDate, todayStr]);
+  }, [current, isPausedChecker, subTab, trackerEntries, trackerStartDate, todayStr]);
 
   const insights = useMemo(() => {
-    if (!current) return [];
-    return computeCorrelationInsights(current, trackers, entries, prefs);
-  }, [current, trackers, entries, prefs]);
+    if (!current || subTab !== 'overview') return [];
+    return computeCorrelationInsights(current, trackers, entries, prefs, todayStr);
+  }, [current, entries, prefs, subTab, todayStr, trackers]);
 
   if (!current || !metrics) {
     return (
@@ -764,10 +797,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       }
 
                       return (
-                        <motion.button
+                        <button
                           key={cell.date}
-                          whileHover={{ scale: 1.35 }}
-                          whileTap={{ scale: 0.85 }}
+                          type="button"
                           onClick={() =>
                             setSelectedHeatDay({
                               date: cell.date,
@@ -784,7 +816,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           }
                           aria-label={`${cell.date}: ${statusText}`}
                           title={`${cell.date}: ${statusText}`}
-                          className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px]"
+                          className="h-3.5 w-3.5 lg:h-4 lg:w-4 rounded-[4px] transition-transform duration-150 hover:scale-125 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
                           style={{ backgroundColor: cellBg }}
                         />
                       );
@@ -839,15 +871,28 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           )}
         </motion.div>
       ) : (
-        <InsightsPanel
-          trackers={trackers}
-          entries={entries}
-          prefs={prefs}
-          selectedTrackerId={current.id}
-          onSelectTracker={onSelectTracker}
-        />
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-3xl p-8 text-center glass-card text-xs font-medium"
+              style={{ color: theme.textSecondary }}
+            >
+              Analyzing habit history...
+            </div>
+          }
+        >
+          <LazyInsightsPanel
+            trackers={trackers}
+            entries={entries}
+            prefs={prefs}
+            selectedTrackerId={current.id}
+            onSelectTracker={onSelectTracker}
+          />
+        </Suspense>
       )}
       </AnimatePresence>
     </div>
   );
-};
+});

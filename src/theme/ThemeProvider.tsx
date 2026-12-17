@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   AnimationRefreshRate,
@@ -334,23 +334,44 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     };
   }, [frameIntervalMs]);
 
-  const value: ThemeContextValue = {
-    theme,
-    fontCss: computed.fontCss,
-    glassMode: computed.effectiveGlassMode,
-    refreshRate: normalizedHz,
-    frameIntervalMs,
-    springConfig,
-    isLockedPack: computed.isLockedPack,
-    onPrimary: computed.onPrimary,
-    accentSafe: computed.accentSafe,
-    accentOnBg: computed.accentOnBg,
-    ambientStart: computed.ambient.ambientStart,
-    ambientEnd: computed.ambient.ambientEnd,
-    ambientHighlight: computed.ambient.ambientHighlight,
-    ambientTertiary: computed.ambient.ambientTertiary,
-    surfaceTint: (hex: string, a = 0.14) => rgba(hex, a),
-  };
+  const surfaceTint = useCallback((hex: string, a = 0.14) => rgba(hex, a), []);
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      theme,
+      fontCss: computed.fontCss,
+      glassMode: computed.effectiveGlassMode,
+      refreshRate: normalizedHz,
+      frameIntervalMs,
+      springConfig,
+      isLockedPack: computed.isLockedPack,
+      onPrimary: computed.onPrimary,
+      accentSafe: computed.accentSafe,
+      accentOnBg: computed.accentOnBg,
+      ambientStart: computed.ambient.ambientStart,
+      ambientEnd: computed.ambient.ambientEnd,
+      ambientHighlight: computed.ambient.ambientHighlight,
+      ambientTertiary: computed.ambient.ambientTertiary,
+      surfaceTint,
+    }),
+    [
+      theme,
+      computed.fontCss,
+      computed.effectiveGlassMode,
+      normalizedHz,
+      frameIntervalMs,
+      springConfig,
+      computed.isLockedPack,
+      computed.onPrimary,
+      computed.accentSafe,
+      computed.accentOnBg,
+      computed.ambient.ambientStart,
+      computed.ambient.ambientEnd,
+      computed.ambient.ambientHighlight,
+      computed.ambient.ambientTertiary,
+      surfaceTint,
+    ]
+  );
 
   return (
     <ThemeContext.Provider value={value}>
@@ -448,23 +469,44 @@ export const PreviewThemeProvider: React.FC<PreviewThemeProviderProps> = ({
     }
   };
 
-  const value: ThemeContextValue = {
-    theme,
-    fontCss: computed.fontCss,
-    glassMode: computed.effectiveGlassMode,
-    refreshRate: normalizedHz,
-    frameIntervalMs,
-    springConfig,
-    isLockedPack: computed.isLockedPack,
-    onPrimary: computed.onPrimary,
-    accentSafe: computed.accentSafe,
-    accentOnBg: computed.accentOnBg,
-    ambientStart: computed.ambient.ambientStart,
-    ambientEnd: computed.ambient.ambientEnd,
-    ambientHighlight: computed.ambient.ambientHighlight,
-    ambientTertiary: computed.ambient.ambientTertiary,
-    surfaceTint: (hex: string, a = 0.14) => rgba(hex, a),
-  };
+  const surfaceTint = useCallback((hex: string, a = 0.14) => rgba(hex, a), []);
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      theme,
+      fontCss: computed.fontCss,
+      glassMode: computed.effectiveGlassMode,
+      refreshRate: normalizedHz,
+      frameIntervalMs,
+      springConfig,
+      isLockedPack: computed.isLockedPack,
+      onPrimary: computed.onPrimary,
+      accentSafe: computed.accentSafe,
+      accentOnBg: computed.accentOnBg,
+      ambientStart: computed.ambient.ambientStart,
+      ambientEnd: computed.ambient.ambientEnd,
+      ambientHighlight: computed.ambient.ambientHighlight,
+      ambientTertiary: computed.ambient.ambientTertiary,
+      surfaceTint,
+    }),
+    [
+      theme,
+      computed.fontCss,
+      computed.effectiveGlassMode,
+      normalizedHz,
+      frameIntervalMs,
+      springConfig,
+      computed.isLockedPack,
+      computed.onPrimary,
+      computed.accentSafe,
+      computed.accentOnBg,
+      computed.ambient.ambientStart,
+      computed.ambient.ambientEnd,
+      computed.ambient.ambientHighlight,
+      computed.ambient.ambientTertiary,
+      surfaceTint,
+    ]
+  );
 
   return (
     <ThemeContext.Provider value={value}>

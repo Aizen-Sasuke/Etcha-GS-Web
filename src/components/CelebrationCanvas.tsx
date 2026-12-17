@@ -22,7 +22,7 @@ interface CelebrationCanvasProps {
   accentHex?: string | null;
 }
 
-export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
+export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = React.memo(({
   burstKey,
   burstIntensity = 'goal',
   accentHex,
@@ -137,6 +137,8 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
         animId = 0;
       }
       ctx.clearRect(0, 0, width, height);
+      canvas.width = 0;
+      canvas.height = 0;
     };
 
     const onVisibilityChange = () => {
@@ -154,7 +156,7 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
       }
       const elapsedSec = (now - startTime) * 0.001;
       if (elapsedSec >= totalDuration) {
-        ctx.clearRect(0, 0, width, height);
+        stopAndClear();
         return;
       }
       animId = requestAnimationFrame(tick);
@@ -164,6 +166,9 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
       const dt = Math.min(0.05, (now - prevStep) * 0.001);
       prevStep = now;
       lastDraw = now;
+      const damp = Math.pow(0.35, dt);
+      const gravityStep = (burstIntensity === 'subtle' ? 680 : 840) * dt;
+      const frameAlpha = Math.max(0, 1 - elapsedSec / (totalDuration * 0.92));
 
       ctx.clearRect(0, 0, width, height);
 
@@ -185,22 +190,26 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
       for (const p of particles) {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        p.vy += (burstIntensity === 'subtle' ? 680 : 840) * dt;
-        p.vx *= Math.pow(0.35, dt);
+        p.vy += gravityStep;
+        p.vx *= damp;
         p.rot += p.vRot * dt;
-        p.alpha = Math.max(0, 1 - elapsedSec / (totalDuration * 0.92));
+        p.alpha = frameAlpha;
         if (p.alpha > 0.02) {
+          if (shapeKind === 'orb') {
+            ctx.globalAlpha = p.alpha;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * 0.48, 0, Math.PI * 2);
+            ctx.fill();
+            continue;
+          }
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
           ctx.globalAlpha = p.alpha;
           ctx.fillStyle = p.color;
 
-          if (shapeKind === 'orb') {
-            ctx.beginPath();
-            ctx.arc(0, 0, p.size * 0.48, 0, Math.PI * 2);
-            ctx.fill();
-          } else if (shapeKind === 'petal') {
+          if (shapeKind === 'petal') {
             ctx.beginPath();
             ctx.ellipse(0, 0, p.size * 0.68, p.size * 0.38, 0, 0, Math.PI * 2);
             ctx.fill();
@@ -218,6 +227,9 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
           }
           ctx.restore();
         }
+      }
+      if (shapeKind === 'orb') {
+        ctx.globalAlpha = 1;
       }
     };
 
@@ -246,4 +258,4 @@ export const CelebrationCanvas: React.FC<CelebrationCanvasProps> = ({
       className="pointer-events-none fixed inset-0 z-50 h-full w-full"
     />
   );
-};
+});

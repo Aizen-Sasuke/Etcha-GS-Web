@@ -29,7 +29,7 @@ interface CalendarCellProps {
   onQuickToggle: () => void;
 }
 
-export const CalendarCell: React.FC<CalendarCellProps> = ({
+export const CalendarCell: React.FC<CalendarCellProps> = React.memo(({
   dayNum,
   dateString,
   count,
@@ -525,4 +525,4 @@ export const CalendarCell: React.FC<CalendarCellProps> = ({
       )}
     </motion.button>
   );
-};
+});

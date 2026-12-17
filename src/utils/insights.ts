@@ -4,8 +4,9 @@ import {
   buildFrozenEpochSet,
   buildPauseChecker,
   buildScheduleChecker,
-  computeTrackerConsistency,
+  computeConsistencyWithContext,
   computeTrackerMetrics,
+  ConsistencyContext,
   dateKeyToEpochDay,
   DEMO_TRACKER_ID,
   EntryAggregates,
@@ -316,14 +317,23 @@ interface TrackerAnalysisBundle {
 
 function analyzeSingleTracker(
   prep: PreparedTracker,
-  prefs: PreferencesMap,
-  today: string,
+  _prefs: PreferencesMap,
+  _today: string,
   todayEpoch: number,
   frozenSet: Set<number>,
   isVacation: (epochDay: number) => boolean
 ): TrackerAnalysisBundle {
-  const { tracker, trackerEntries, agg, startEpoch, freq, target, isAvoidance, isPaused, isScheduled } =
+  const { tracker, agg, startEpoch, freq, target, isAvoidance, isPaused, isScheduled } =
     prep;
+  const ctx: ConsistencyContext = {
+    todayEpoch,
+    startEpoch,
+    agg,
+    isPaused,
+    isScheduled,
+    frozenSet,
+    isVacation,
+  };
 
   const currentYm = epochDayToYearMonth(todayEpoch);
   const currentMonthKey = formatMonthKey(currentYm.year, currentYm.month);
@@ -358,31 +368,43 @@ function analyzeSingleTracker(
   let totalEligibleDays = 0;
   let totalPausedDays = 0;
 
-  const monthlyMap = new Map<string, MonthlyTrendPoint>();
+  const monthlySlices: Array<{
+    bucket: MonthlyTrendPoint;
+    sliceStart: number;
+    sliceEnd: number;
+  }> = [];
   let ymCursor = { year: startYm.year, month: startYm.month };
   while (
     ymCursor.year < currentYm.year ||
     (ymCursor.year === currentYm.year && ymCursor.month <= currentYm.month)
   ) {
     const key = formatMonthKey(ymCursor.year, ymCursor.month);
-    monthlyMap.set(key, {
-      monthKey: key,
-      label: formatMonthLabel(ymCursor.year, ymCursor.month),
-      year: ymCursor.year,
-      month: ymCursor.month,
-      hits: 0,
-      scheduled: 0,
-      eligibleDays: 0,
-      pausedDays: 0,
-      relapses: 0,
-      totalCount: 0,
-      pct: null,
-      isPartialCurrentMonth: key === currentMonthKey,
+    const monthFirstEpoch = Math.floor(
+      Date.UTC(ymCursor.year, ymCursor.month - 1, 1) / 86400000
+    );
+    const monthLastEpoch = monthLastEpochDay(ymCursor.year, ymCursor.month);
+    monthlySlices.push({
+      bucket: {
+        monthKey: key,
+        label: formatMonthLabel(ymCursor.year, ymCursor.month),
+        year: ymCursor.year,
+        month: ymCursor.month,
+        hits: 0,
+        scheduled: 0,
+        eligibleDays: 0,
+        pausedDays: 0,
+        relapses: 0,
+        totalCount: 0,
+        pct: null,
+        isPartialCurrentMonth: key === currentMonthKey,
+      },
+      sliceStart: Math.max(startEpoch, monthFirstEpoch),
+      sliceEnd: Math.min(todayEpoch, monthLastEpoch),
     });
     ymCursor = nextYearMonth(ymCursor.year, ymCursor.month);
   }
 
-  // Day-level scan over [startEpoch .. todayEpoch]
+  // Day-level scan over [startEpoch .. todayEpoch] stepped by month slice
   let streakRunLen = 0;
   let streakRunStartEpoch: number | null = null;
   const completedRuns: Array<{ length: number; startEpoch: number; endEpoch: number }> = [];
@@ -394,25 +416,23 @@ function analyzeSingleTracker(
   let recoveredEpisodes = 0;
   let immediateBounceBacks = 0;
   let totalResolvedSetbackDays = 0;
-  let cleanRunsBetweenRelapses: number[] = [];
+  const cleanRunsBetweenRelapses: number[] = [];
   let runningCleanDays = 0;
 
-  for (let d = startEpoch; d <= todayEpoch; d++) {
-    const { year, month } = epochDayToYearMonth(d);
-    const mKey = formatMonthKey(year, month);
-    const mBucket = monthlyMap.get(mKey);
-    const count = agg.countByDay.get(d) ?? 0;
+  for (const { bucket: mBucket, sliceStart, sliceEnd } of monthlySlices) {
+    for (let d = sliceStart; d <= sliceEnd; d++) {
+      const count = agg.countByDay.get(d) ?? 0;
 
-    if (count > 0 && count > peakDayCount) {
-      peakDayCount = count;
-      peakDayEpoch = d;
-    }
+      if (count > 0 && count > peakDayCount) {
+        peakDayCount = count;
+        peakDayEpoch = d;
+      }
 
-    if (isPaused(d)) {
-      totalPausedDays++;
-      if (mBucket) mBucket.pausedDays++;
-      continue;
-    }
+      if (isPaused(d)) {
+        totalPausedDays++;
+        mBucket.pausedDays++;
+        continue;
+      }
 
     const scheduled = freq === 'weekly_quota' ? true : isScheduled(d);
     const hit = isAvoidance ? count === 0 : count >= target;
@@ -543,10 +563,9 @@ function analyzeSingleTracker(
         moodStats.set(mood, cur);
       }
 
-      if (mBucket) {
-        if (isAvoidance && count > 0) mBucket.relapses += count;
-        mBucket.totalCount += count;
-      }
+      if (isAvoidance && count > 0) mBucket.relapses += count;
+      mBucket.totalCount += count;
+    }
     }
   }
 
@@ -561,19 +580,10 @@ function analyzeSingleTracker(
     cleanRunsBetweenRelapses.push(runningCleanDays);
   }
 
-  // Finalize weekly_quota monthly metrics using exact computeTrackerConsistency (matching Phase 2 prorating)
+  // Finalize weekly_quota monthly metrics using exact computeConsistencyWithContext (matching Phase 2 prorating)
   if (freq === 'weekly_quota') {
-    for (const m of monthlyMap.values()) {
-      const mStart = `${m.monthKey}-01`;
-      const mEnd = epochDayToDateKey(Math.min(todayEpoch, monthLastEpochDay(m.year, m.month)));
-      const cons = computeTrackerConsistency(
-        tracker,
-        trackerEntries,
-        prefs,
-        mStart,
-        mEnd,
-        today
-      );
+    for (const { bucket: m, sliceStart, sliceEnd } of monthlySlices) {
+      const cons = computeConsistencyWithContext(tracker, ctx, sliceStart, sliceEnd);
       m.hits = cons.hits;
       m.scheduled = cons.scheduled;
       m.eligibleDays = cons.eligibleDays;
@@ -674,12 +684,12 @@ function analyzeSingleTracker(
       completedRuns.push({ length: wRunLen, startEpoch: wRunStart, endEpoch: todayEpoch });
     }
   } else {
-    for (const m of monthlyMap.values()) {
+    for (const { bucket: m } of monthlySlices) {
       m.pct = m.scheduled > 0 ? Math.round((m.hits / m.scheduled) * 100) : null;
     }
   }
 
-  const monthlyTrends = Array.from(monthlyMap.values());
+  const monthlyTrends = monthlySlices.map((s) => s.bucket);
 
   // Yearly Trends
   const yearlyMap = new Map<number, YearlyTrendPoint>();
@@ -714,16 +724,12 @@ function analyzeSingleTracker(
 
   if (freq === 'weekly_quota') {
     for (const y of yearlyMap.values()) {
-      const yStart = `${y.year}-01-01`;
-      const yEnd = y.year === currentYm.year ? today : `${y.year}-12-31`;
-      const cons = computeTrackerConsistency(
-        tracker,
-        trackerEntries,
-        prefs,
-        yStart,
-        yEnd,
-        today
-      );
+      const yStartEpoch = Math.floor(Date.UTC(y.year, 0, 1) / 86400000);
+      const yEndEpoch =
+        y.year === currentYm.year
+          ? todayEpoch
+          : Math.floor(Date.UTC(y.year, 11, 31) / 86400000);
+      const cons = computeConsistencyWithContext(tracker, ctx, yStartEpoch, yEndEpoch);
       y.hits = cons.hits;
       y.scheduled = cons.scheduled;
       y.eligibleDays = cons.eligibleDays;
@@ -986,14 +992,23 @@ function buildYoyComparison(
 
 function computeHabitMomentumItem(
   prep: PreparedTracker,
-  prefs: PreferencesMap,
-  today: string,
+  _prefs: PreferencesMap,
+  _today: string,
   todayEpoch: number,
   frozenSet: Set<number>,
   isVacation: (d: number) => boolean
 ): HabitMomentumItem {
-  const { tracker, trackerEntries, startEpoch, freq, target, isAvoidance, isPaused, isScheduled, agg } =
+  const { tracker, startEpoch, freq, target, isAvoidance, isPaused, isScheduled, agg } =
     prep;
+  const ctx: ConsistencyContext = {
+    todayEpoch,
+    startEpoch,
+    agg,
+    isPaused,
+    isScheduled,
+    frozenSet,
+    isVacation,
+  };
 
   const base = {
     trackerId: tracker.id,
@@ -1013,22 +1028,8 @@ function computeHabitMomentumItem(
   let windowLabel = 'Last 28d vs prior 28d';
 
   if (prior28End >= startEpoch) {
-    recentStats = computeTrackerConsistency(
-      tracker,
-      trackerEntries,
-      prefs,
-      epochDayToDateKey(recent28Start),
-      today,
-      today
-    );
-    priorStats = computeTrackerConsistency(
-      tracker,
-      trackerEntries,
-      prefs,
-      epochDayToDateKey(prior28Start),
-      epochDayToDateKey(prior28End),
-      today
-    );
+    recentStats = computeConsistencyWithContext(tracker, ctx, recent28Start, todayEpoch);
+    priorStats = computeConsistencyWithContext(tracker, ctx, prior28Start, prior28End);
   }
 
   // Fallback for newer habits (20..55 days old): split active eligible history into two halves
@@ -1077,7 +1078,7 @@ function computeHabitMomentumItem(
       };
       windowLabel = `Recent ${secondHalf.length}d vs earlier ${firstHalf.length}d`;
     } else {
-      // Weekly quota: compare whole active span halves using computeTrackerConsistency
+      // Weekly quota: compare whole active span halves using computeConsistencyWithContext
       const totalSpan = todayEpoch - startEpoch + 1;
       if (totalSpan < 28) {
         return {
@@ -1093,22 +1094,8 @@ function computeHabitMomentumItem(
         };
       }
       const midEpoch = startEpoch + Math.floor(totalSpan / 2);
-      priorStats = computeTrackerConsistency(
-        tracker,
-        trackerEntries,
-        prefs,
-        epochDayToDateKey(startEpoch),
-        epochDayToDateKey(midEpoch - 1),
-        today
-      );
-      recentStats = computeTrackerConsistency(
-        tracker,
-        trackerEntries,
-        prefs,
-        epochDayToDateKey(midEpoch),
-        today,
-        today
-      );
+      priorStats = computeConsistencyWithContext(tracker, ctx, startEpoch, midEpoch - 1);
+      recentStats = computeConsistencyWithContext(tracker, ctx, midEpoch, todayEpoch);
       if (
         priorStats.scheduled < MIN_MOMENTUM_WINDOW_SCHEDULED ||
         recentStats.scheduled < MIN_MOMENTUM_WINDOW_SCHEDULED

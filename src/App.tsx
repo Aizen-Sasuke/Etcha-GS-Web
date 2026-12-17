@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AnimationRefreshRate,
@@ -42,30 +42,12 @@ import {
   cloudSyncManager,
   setCloudSyncDataAppliedListener,
 } from './services/cloudSync';
-import { testFirestoreConnection } from './services/firebaseClient';
 import { ThemeProvider } from './theme/ThemeProvider';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { OpticalGlassFilters } from './components/OpticalGlassFilters';
 import { CelebrationCanvas } from './components/CelebrationCanvas';
 import { NavShell } from './components/NavShell';
 import { CheckInFeedbackBanner, HomeView } from './components/HomeView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { HistoryView } from './components/HistoryView';
-import { SettingsView } from './components/SettingsView';
-import { ThemeStudioModal } from './components/modals/ThemeStudioModal';
-import { TypographyStudioModal } from './components/modals/TypographyStudioModal';
-import { HabitEditorModal } from './components/modals/HabitEditorModal';
-import { DayDetailSheet } from './components/modals/DayDetailSheet';
-import { DailyJournalModal } from './components/modals/DailyJournalModal';
-import { FocusTimerSheet } from './components/modals/FocusTimerSheet';
-import { BackupModal } from './components/modals/BackupModal';
-import { CrossDeviceSyncModal } from './components/modals/CrossDeviceSyncModal';
-import { SupporterVaultModal } from './components/modals/SupporterVaultModal';
-import {
-  ArchivedHabitsModal,
-  PastLogModal,
-  VacationModeModal,
-} from './components/modals/UtilityModals';
 import { computeTrackerMetrics, getEffectiveTodayDate } from './utils/habits';
 import {
   playFocusChime,
@@ -83,13 +65,95 @@ import {
   pruneFiredReminderKeys,
 } from './utils/reminders';
 import { decodeSyncInput, SYNC_HASH_PREFIX } from './utils/syncLink';
-import { OnboardingModal } from './components/modals/OnboardingModal';
 import {
   OnboardingSelection,
   shouldShowFirstRunOnboarding,
 } from './utils/onboarding';
 import { BurstIntensity, evaluateCheckInFeedback } from './utils/motion';
 import { usePrefersReducedMotion } from './hooks/usePrefersReducedMotion';
+
+const AnalyticsView = lazy(() =>
+  import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ThemeStudioModal = lazy(() =>
+  import('./components/modals/ThemeStudioModal').then((m) => ({
+    default: m.ThemeStudioModal,
+  }))
+);
+const TypographyStudioModal = lazy(() =>
+  import('./components/modals/TypographyStudioModal').then((m) => ({
+    default: m.TypographyStudioModal,
+  }))
+);
+const HabitEditorModal = lazy(() =>
+  import('./components/modals/HabitEditorModal').then((m) => ({
+    default: m.HabitEditorModal,
+  }))
+);
+const DayDetailSheet = lazy(() =>
+  import('./components/modals/DayDetailSheet').then((m) => ({
+    default: m.DayDetailSheet,
+  }))
+);
+const DailyJournalModal = lazy(() =>
+  import('./components/modals/DailyJournalModal').then((m) => ({
+    default: m.DailyJournalModal,
+  }))
+);
+const FocusTimerSheet = lazy(() =>
+  import('./components/modals/FocusTimerSheet').then((m) => ({
+    default: m.FocusTimerSheet,
+  }))
+);
+const BackupModal = lazy(() =>
+  import('./components/modals/BackupModal').then((m) => ({ default: m.BackupModal }))
+);
+const CrossDeviceSyncModal = lazy(() =>
+  import('./components/modals/CrossDeviceSyncModal').then((m) => ({
+    default: m.CrossDeviceSyncModal,
+  }))
+);
+const SupporterVaultModal = lazy(() =>
+  import('./components/modals/SupporterVaultModal').then((m) => ({
+    default: m.SupporterVaultModal,
+  }))
+);
+const OnboardingModal = lazy(() =>
+  import('./components/modals/OnboardingModal').then((m) => ({
+    default: m.OnboardingModal,
+  }))
+);
+const ArchivedHabitsModal = lazy(() =>
+  import('./components/modals/UtilityModals').then((m) => ({
+    default: m.ArchivedHabitsModal,
+  }))
+);
+const PastLogModal = lazy(() =>
+  import('./components/modals/UtilityModals').then((m) => ({
+    default: m.PastLogModal,
+  }))
+);
+const VacationModeModal = lazy(() =>
+  import('./components/modals/UtilityModals').then((m) => ({
+    default: m.VacationModeModal,
+  }))
+);
+
+const TabLoadingFallback: React.FC = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    className="mx-auto max-w-6xl rounded-3xl p-8 text-center glass-card text-xs font-medium opacity-75"
+  >
+    Loading view...
+  </div>
+);
 
 export default function App() {
   const prefersReduced = usePrefersReducedMotion();
@@ -179,7 +243,6 @@ export default function App() {
   );
 
   useEffect(() => {
-    void testFirestoreConnection();
     setCloudSyncDataAppliedListener(() => reloadFromDb({ seedOnEmpty: false }));
     const unsubSync = cloudSyncManager.subscribe(setSyncStatus);
 
@@ -259,6 +322,32 @@ export default function App() {
       cloudSyncManager.stop();
     };
   }, [reloadFromDb, reportDbError]);
+
+  // Defer remote Firestore connection check until after local boot & first paint
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    const runProbe = () => {
+      if (cancelled) return;
+      void import('./services/firebaseClient').then((m) => m.testFirestoreConnection());
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(runProbe, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        w.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(runProbe, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ready]);
 
   // Detect incoming #etcha-sync=... URL hash from QR / link transfer
   useEffect(() => {
@@ -822,26 +911,172 @@ export default function App() {
     }
   };
 
-  const handleReorderTracker = async (id: string, dir: -1 | 1) => {
-    try {
-      const active = trackers
-        .filter((t) => !t.isArchived)
-        .sort((a, b) => a.sortOrder - b.sortOrder);
-      const idx = active.findIndex((t) => t.id === id);
-      const swapIdx = idx + dir;
-      if (idx < 0 || swapIdx < 0 || swapIdx >= active.length) return;
-      const a = active[idx];
-      const b = active[swapIdx];
-      const nextList = await saveTrackersBulk([
-        { ...a, sortOrder: b.sortOrder },
-        { ...b, sortOrder: a.sortOrder },
-      ]);
-      setTrackers(nextList);
-      setDbError(null);
-    } catch (err) {
-      reportDbError(err, 'Unable to reorder habits.');
+  const handleReorderTracker = useCallback(
+    async (id: string, dir: -1 | 1) => {
+      try {
+        const active = trackersRef.current
+          .filter((t) => !t.isArchived)
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        const idx = active.findIndex((t) => t.id === id);
+        const swapIdx = idx + dir;
+        if (idx < 0 || swapIdx < 0 || swapIdx >= active.length) return;
+        const a = active[idx];
+        const b = active[swapIdx];
+        const nextList = await saveTrackersBulk([
+          { ...a, sortOrder: b.sortOrder },
+          { ...b, sortOrder: a.sortOrder },
+        ]);
+        setTrackers(nextList);
+        setDbError(null);
+      } catch (err) {
+        reportDbError(err, 'Unable to reorder habits.');
+      }
+    },
+    [reportDbError]
+  );
+
+  // Stable callbacks so 1s focus timer ticks never trigger rerenders in Home/Analytics/History/Settings/NavShell
+  const handleSelectTracker = useCallback(
+    (id: string) => {
+      void updatePref('selected_tracker_id', id);
+    },
+    [updatePref]
+  );
+
+  const handleUpdatePrefProp = useCallback(
+    <K extends keyof PreferencesMap>(k: K, v: PreferencesMap[K]) => {
+      void updatePref(k, v);
+    },
+    [updatePref]
+  );
+
+  const handleReorderTrackerProp = useCallback(
+    (id: string, dir: -1 | 1) => {
+      void handleReorderTracker(id, dir);
+    },
+    [handleReorderTracker]
+  );
+
+  const handleQuickCheckInProp = useCallback(
+    (t: Tracker, mood?: string | null) => {
+      void handleQuickCheckIn(t, mood);
+    },
+    [handleQuickCheckIn]
+  );
+
+  const handleOpenDayDetail = useCallback((t: Tracker, ds: string) => {
+    setDayDetailTarget({ tracker: t, dateString: ds });
+  }, []);
+
+  const handleOpenHabitEditor = useCallback((t?: Tracker | null) => {
+    setHabitEditorTarget(t ?? null);
+  }, []);
+
+  const handleOpenNewHabit = useCallback(() => setHabitEditorTarget(null), []);
+  const handleOpenArchivedModal = useCallback(() => setShowArchivedModal(true), []);
+  const handleOpenJournalModal = useCallback((ds: string) => setJournalDateTarget(ds), []);
+  const handleOpenFocusTimer = useCallback(() => setShowFocusTimer(true), []);
+  const handleOpenSupporterVault = useCallback(() => setShowSupporterVault(true), []);
+  const handleOpenThemeStudio = useCallback(() => setShowThemeStudio(true), []);
+  const handleOpenTypographyStudio = useCallback(() => setShowTypographyStudio(true), []);
+  const handleOpenVacationModal = useCallback(() => setShowVacationModal(true), []);
+  const handleOpenBackupModal = useCallback(() => setShowBackupModal(true), []);
+  const handleOpenSyncModal = useCallback(() => setShowSyncModal(true), []);
+  const handleOpenOnboardingReview = useCallback(() => setShowOnboardingReview(true), []);
+  const handleOpenPastLogModal = useCallback(() => setShowPastLogModal(true), []);
+
+  const handleOpenFocusTimerFromNav = useCallback(() => {
+    const cur = focusSessionRef.current;
+    const sel =
+      trackersRef.current.find(
+        (t) => !t.isArchived && t.id === prefsRef.current.selected_tracker_id
+      ) ??
+      trackersRef.current.find((t) => !t.isArchived) ??
+      trackersRef.current[0];
+    if (!cur.isRunning && cur.elapsedSeconds === 0 && sel) {
+      setFocusSession((prev) => ({
+        ...prev,
+        trackerId: sel.id,
+        durationSeconds:
+          prev.mode === 'countdown'
+            ? sel.defaultFocusMinutes * 60
+            : prev.durationSeconds,
+      }));
     }
-  };
+    setShowFocusTimer(true);
+  }, []);
+
+  const handleToggleSupporterBadge = useCallback(() => {
+    void updatePref(
+      'supporter_badge_enabled',
+      prefsRef.current.supporter_badge_enabled === 'false' ? 'true' : 'false'
+    );
+  }, [updatePref]);
+
+  const handleClearDemo = useCallback(() => {
+    void clearDemoData()
+      .then(() => reloadFromDb({ seedOnEmpty: false }))
+      .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
+  }, [reloadFromDb, reportDbError]);
+
+  const handleReloadDemo = useCallback(() => {
+    void reloadDemoHabit()
+      .then(() => reloadFromDb({ seedOnEmpty: false }))
+      .catch((err) => reportDbError(err, 'Unable to reload demo habit.'));
+  }, [reloadFromDb, reportDbError]);
+
+  const handleDismissDemoBanner = useCallback(() => {
+    void updatePref('demo_banner_dismissed', 'true');
+  }, [updatePref]);
+
+  const handleSelectMoodTodayProp = useCallback(
+    (emoji: string) => {
+      void handleSelectMoodToday(emoji);
+    },
+    [handleSelectMoodToday]
+  );
+
+  const handleUndoLastCheckInProp = useCallback(() => {
+    void handleUndoLastCheckIn();
+  }, [handleUndoLastCheckIn]);
+
+  const handleDismissFeedback = useCallback(() => setCheckInFeedback(null), []);
+
+  const handleDeleteHistoryEntry = useCallback(
+    async (entry: HabitEntry) => {
+      if (entry.id === undefined) return;
+      try {
+        checkInCoordinatorRef.current.invalidateForEntry(
+          entry.trackerId,
+          entry.dateString
+        );
+        setUndoState(checkInCoordinatorRef.current.getUndo());
+        const { entries: nextEntries } = await deleteHabitEntry(entry.id);
+        setEntries(nextEntries);
+        setDbError(null);
+      } catch (err) {
+        reportDbError(err, 'Unable to delete log entry.');
+        throw err;
+      }
+    },
+    [reportDbError]
+  );
+
+  const undoBannerProp = useMemo(
+    () =>
+      undoState
+        ? {
+            trackerTitle: undoState.trackerTitle,
+            dateString: undoState.dateString,
+          }
+        : null,
+    [undoState]
+  );
+
+  const hasDemoHabit = useMemo(
+    () => trackers.some((t) => t.id === 'sample_mindful'),
+    [trackers]
+  );
 
   const handleFreezeDate = async (dateString: string) => {
     const currentVault = parseInt(prefsRef.current.supporter_vault_freezes || '0', 10) || 0;
@@ -910,7 +1145,7 @@ export default function App() {
       glassRenderMode={(prefs.glass_render_mode || 'auto') as GlassRenderMode}
       refreshRate={(prefs.animation_refresh_rate || '120') as AnimationRefreshRate}
     >
-      <OpticalGlassFilters />
+      <OpticalGlassFilters forceActive={showThemeStudio} />
       <AmbientBackdrop
         ambientMotionEnabled={prefs.ambient_motion_enabled === 'true'}
         paused={showThemeStudio}
@@ -924,25 +1159,9 @@ export default function App() {
       <NavShell
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onNewHabit={() => setHabitEditorTarget(null)}
-        onOpenFocusTimer={() => {
-          if (
-            !focusSession.isRunning &&
-            focusSession.elapsedSeconds === 0 &&
-            selectedTracker
-          ) {
-            setFocusSession((prev) => ({
-              ...prev,
-              trackerId: selectedTracker.id,
-              durationSeconds:
-                prev.mode === 'countdown'
-                  ? selectedTracker.defaultFocusMinutes * 60
-                  : prev.durationSeconds,
-            }));
-          }
-          setShowFocusTimer(true);
-        }}
-        onOpenSync={() => setShowSyncModal(true)}
+        onNewHabit={handleOpenNewHabit}
+        onOpenFocusTimer={handleOpenFocusTimerFromNav}
+        onOpenSync={handleOpenSyncModal}
         focusActive={focusSession.isRunning}
         isSupporter={prefs.is_supporter === 'true'}
         supporterBadgeEnabled={prefs.supporter_badge_enabled !== 'false'}
@@ -970,445 +1189,430 @@ export default function App() {
             entries={entries}
             prefs={prefs}
             selectedTracker={selectedTracker}
-            onSelectTracker={(id) => void updatePref('selected_tracker_id', id)}
-            onReorderTracker={(id, dir) => void handleReorderTracker(id, dir)}
-            onQuickCheckIn={(t, mood) => void handleQuickCheckIn(t, mood)}
-            onOpenDayDetail={(t, ds) =>
-              setDayDetailTarget({ tracker: t, dateString: ds })
-            }
-            onOpenHabitEditor={(t) => setHabitEditorTarget(t ?? null)}
-            onOpenArchived={() => setShowArchivedModal(true)}
-            onOpenJournal={(ds) => setJournalDateTarget(ds)}
-            onOpenFocusTimer={() => setShowFocusTimer(true)}
-            onOpenSupporterVault={() => setShowSupporterVault(true)}
-            onToggleSupporterBadge={() =>
-              void updatePref(
-                'supporter_badge_enabled',
-                prefs.supporter_badge_enabled === 'false' ? 'true' : 'false'
-              )
-            }
-            onClearDemo={() => {
-              void clearDemoData()
-                .then(() => reloadFromDb({ seedOnEmpty: false }))
-                .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
-            }}
-            onDismissDemoBanner={() =>
-              void updatePref('demo_banner_dismissed', 'true')
-            }
-            onSelectMoodToday={(emoji) => void handleSelectMoodToday(emoji)}
-            undoBanner={
-              undoState
-                ? {
-                    trackerTitle: undoState.trackerTitle,
-                    dateString: undoState.dateString,
-                  }
-                : null
-            }
-            onUndoLastCheckIn={() => void handleUndoLastCheckIn()}
+            onSelectTracker={handleSelectTracker}
+            onReorderTracker={handleReorderTrackerProp}
+            onQuickCheckIn={handleQuickCheckInProp}
+            onOpenDayDetail={handleOpenDayDetail}
+            onOpenHabitEditor={handleOpenHabitEditor}
+            onOpenArchived={handleOpenArchivedModal}
+            onOpenJournal={handleOpenJournalModal}
+            onOpenFocusTimer={handleOpenFocusTimer}
+            onOpenSupporterVault={handleOpenSupporterVault}
+            onToggleSupporterBadge={handleToggleSupporterBadge}
+            onClearDemo={handleClearDemo}
+            onDismissDemoBanner={handleDismissDemoBanner}
+            onSelectMoodToday={handleSelectMoodTodayProp}
+            undoBanner={undoBannerProp}
+            onUndoLastCheckIn={handleUndoLastCheckInProp}
             checkInFeedback={checkInFeedback}
-            onDismissFeedback={() => setCheckInFeedback(null)}
+            onDismissFeedback={handleDismissFeedback}
           />
         )}
 
         {activeTab === 'analytics' && (
-          <AnalyticsView
-            trackers={trackers}
-            entries={entries}
-            prefs={prefs}
-            selectedTrackerId={selectedTracker?.id ?? ''}
-            onSelectTracker={(id) => void updatePref('selected_tracker_id', id)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <AnalyticsView
+              trackers={trackers}
+              entries={entries}
+              prefs={prefs}
+              selectedTrackerId={selectedTracker?.id ?? ''}
+              onSelectTracker={handleSelectTracker}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'history' && (
-          <HistoryView
-            trackers={trackers}
-            entries={entries}
-            prefs={prefs}
-            onEditEntry={(t, ds) =>
-              setDayDetailTarget({ tracker: t, dateString: ds })
-            }
-            onDeleteEntry={async (entry) => {
-              if (entry.id === undefined) return;
-              try {
-                checkInCoordinatorRef.current.invalidateForEntry(
-                  entry.trackerId,
-                  entry.dateString
-                );
-                setUndoState(checkInCoordinatorRef.current.getUndo());
-                const { entries: nextEntries } = await deleteHabitEntry(entry.id);
-                setEntries(nextEntries);
-                setDbError(null);
-              } catch (err) {
-                reportDbError(err, 'Unable to delete log entry.');
-                throw err;
-              }
-            }}
-            onOpenAddPastLog={() => setShowPastLogModal(true)}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <HistoryView
+              trackers={trackers}
+              entries={entries}
+              prefs={prefs}
+              onEditEntry={handleOpenDayDetail}
+              onDeleteEntry={handleDeleteHistoryEntry}
+              onOpenAddPastLog={handleOpenPastLogModal}
+            />
+          </Suspense>
         )}
 
         {activeTab === 'settings' && (
-          <SettingsView
-            prefs={prefs}
-            archivedCount={archivedTrackers.length}
-            hasDemoHabit={trackers.some((t) => t.id === 'sample_mindful')}
-            syncStatus={syncStatus}
-            onUpdatePref={(k, v) => void updatePref(k, v)}
-            onOpenThemeStudio={() => setShowThemeStudio(true)}
-            onOpenTypographyStudio={() => setShowTypographyStudio(true)}
-            onOpenVacationModal={() => setShowVacationModal(true)}
-            onOpenArchivedModal={() => setShowArchivedModal(true)}
-            onOpenBackupModal={() => setShowBackupModal(true)}
-            onOpenSyncModal={() => setShowSyncModal(true)}
-            onOpenSupporterModal={() => setShowSupporterVault(true)}
-            onOpenOnboarding={() => setShowOnboardingReview(true)}
-            onReloadDemo={() => {
-              void reloadDemoHabit()
-                .then(() => reloadFromDb({ seedOnEmpty: false }))
-                .catch((err) => reportDbError(err, 'Unable to reload demo habit.'));
-            }}
-            onClearDemo={() => {
-              void clearDemoData()
-                .then(() => reloadFromDb({ seedOnEmpty: false }))
-                .catch((err) => reportDbError(err, 'Unable to clear demo habit.'));
-            }}
-            onRequestNotificationPermission={() =>
-              requestNotificationPermissionSafe()
-            }
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <SettingsView
+              prefs={prefs}
+              archivedCount={archivedTrackers.length}
+              hasDemoHabit={hasDemoHabit}
+              syncStatus={syncStatus}
+              onUpdatePref={handleUpdatePrefProp}
+              onOpenThemeStudio={handleOpenThemeStudio}
+              onOpenTypographyStudio={handleOpenTypographyStudio}
+              onOpenVacationModal={handleOpenVacationModal}
+              onOpenArchivedModal={handleOpenArchivedModal}
+              onOpenBackupModal={handleOpenBackupModal}
+              onOpenSyncModal={handleOpenSyncModal}
+              onOpenSupporterModal={handleOpenSupporterVault}
+              onOpenOnboarding={handleOpenOnboardingReview}
+              onReloadDemo={handleReloadDemo}
+              onClearDemo={handleClearDemo}
+              onRequestNotificationPermission={requestNotificationPermissionSafe}
+            />
+          </Suspense>
         )}
       </NavShell>
 
-      {/* Modals & Sheets */}
-      <AnimatePresence>
-        {showThemeStudio && (
-          <ThemeStudioModal
-            prefs={prefs}
-            onSelectTheme={(id) => void updatePref('selected_theme', id)}
-            onUpdateGlassMode={(mode) => void updatePref('glass_render_mode', mode)}
-            onUpdateRefreshRate={(hz) => void updatePref('animation_refresh_rate', hz)}
-            onUpdateTabOrder={(csv) => void updatePref('theme_tab_order', csv)}
-            onToggleFavorite={(id) => {
-              const set = new Set(
-                (prefs.favorite_themes || '')
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-              );
-              if (set.has(id)) set.delete(id);
-              else set.add(id);
-              void updatePref('favorite_themes', Array.from(set).join(','));
-            }}
-            onUpdateCustomColors={(primary, bg) => {
-              void updatePrefsBulk(
-                {
-                  custom_primary_color: primary,
-                  custom_background_color: bg,
-                  selected_theme: 'custom',
-                },
-                'Unable to save custom theme colors.'
-              );
-            }}
-            onOpenSupporterVault={() => {
-              setShowThemeStudio(false);
-              setShowSupporterVault(true);
-            }}
-            onClose={() => setShowThemeStudio(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showTypographyStudio && (
-          <TypographyStudioModal
-            selectedFont={(prefs.selected_font || 'space_grotesk') as FontKey}
-            onSelectFont={(f) => void updatePref('selected_font', f)}
-            onClose={() => setShowTypographyStudio(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {habitEditorTarget !== undefined && (
-          <HabitEditorModal
-            tracker={habitEditorTarget}
-            todayStr={getEffectiveTodayDate(
-              parseInt(prefs.day_rollover_hour || '0', 10) || 0
-            )}
-            onSave={handleSaveTracker}
-            onArchiveToggle={
-              habitEditorTarget ? handleArchiveToggle : undefined
-            }
-            onDelete={
-              habitEditorTarget ? handleDeleteTracker : undefined
-            }
-            onClose={() => setHabitEditorTarget(undefined)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {dayDetailTarget && (
-          <DayDetailSheet
-            tracker={dayDetailTarget.tracker}
-            dateString={dayDetailTarget.dateString}
-            entry={
-              entries.find(
-                (e) =>
-                  e.trackerId === dayDetailTarget.tracker.id &&
-                  e.dateString === dayDetailTarget.dateString
-              ) ?? null
-            }
-            isFrozen={
-              prefs.streak_freeze_date === dayDetailTarget.dateString ||
-              (prefs.streak_freeze_history || '')
-                .split(',')
-                .includes(dayDetailTarget.dateString)
-            }
-            vaultFreezes={parseInt(prefs.supporter_vault_freezes || '0', 10) || 0}
-            onSave={(count, notes) =>
-              upsertEntry(
-                dayDetailTarget.tracker.id,
-                dayDetailTarget.dateString,
-                count,
-                notes
-              )
-            }
-            onDelete={async () => {
-              const existing = entries.find(
-                (e) =>
-                  e.trackerId === dayDetailTarget.tracker.id &&
-                  e.dateString === dayDetailTarget.dateString
-              );
-              if (existing?.id === undefined) return;
-              try {
-                checkInCoordinatorRef.current.invalidateForEntry(
-                  dayDetailTarget.tracker.id,
-                  dayDetailTarget.dateString
+      {/* Modals & Sheets (lazy-loaded on demand) */}
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showThemeStudio && (
+            <ThemeStudioModal
+              prefs={prefs}
+              onSelectTheme={(id) => void updatePref('selected_theme', id)}
+              onUpdateGlassMode={(mode) => void updatePref('glass_render_mode', mode)}
+              onUpdateRefreshRate={(hz) => void updatePref('animation_refresh_rate', hz)}
+              onUpdateTabOrder={(csv) => void updatePref('theme_tab_order', csv)}
+              onToggleFavorite={(id) => {
+                const set = new Set(
+                  (prefs.favorite_themes || '')
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
                 );
-                setUndoState(checkInCoordinatorRef.current.getUndo());
-                const { entries: nextEntries } = await deleteHabitEntry(existing.id);
-                setEntries(nextEntries);
-                setDbError(null);
-              } catch (err) {
-                reportDbError(err, 'Unable to delete log entry.');
-                throw err;
-              }
-            }}
-            onFreezeDate={(ds) => handleFreezeDate(ds)}
-            onOpenHabitSettings={() => {
-              const t = dayDetailTarget.tracker;
-              setDayDetailTarget(null);
-              setHabitEditorTarget(t);
-            }}
-            onClose={() => setDayDetailTarget(null)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {journalDateTarget && selectedTracker && (
-          <DailyJournalModal
-            tracker={selectedTracker}
-            dateString={journalDateTarget}
-            entries={entries}
-            onSaveJournal={async (ds, notes) => {
-              try {
-                checkInCoordinatorRef.current.invalidateForEntry(
-                  selectedTracker.id,
-                  ds
+                if (set.has(id)) set.delete(id);
+                else set.add(id);
+                void updatePref('favorite_themes', Array.from(set).join(','));
+              }}
+              onUpdateCustomColors={(primary, bg) => {
+                void updatePrefsBulk(
+                  {
+                    custom_primary_color: primary,
+                    custom_background_color: bg,
+                    selected_theme: 'custom',
+                  },
+                  'Unable to save custom theme colors.'
                 );
-                setUndoState(checkInCoordinatorRef.current.getUndo());
-                const { entries: nextEntries } = await saveJournalEntry(
-                  selectedTracker.id,
-                  ds,
-                  notes
-                );
-                setEntries(nextEntries);
-                setDbError(null);
-              } catch (err) {
-                reportDbError(err, 'Unable to save journal reflection.');
-                throw err;
-              }
-            }}
-            onClose={() => setJournalDateTarget(null)}
-          />
-        )}
-      </AnimatePresence>
+              }}
+              onOpenSupporterVault={() => {
+                setShowThemeStudio(false);
+                setShowSupporterVault(true);
+              }}
+              onClose={() => setShowThemeStudio(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {showFocusTimer && (
-          <FocusTimerSheet
-            trackers={trackers}
-            activeTracker={selectedTracker}
-            session={focusSession}
-            onUpdateSession={updateFocusSession}
-            onCompleteSession={handleCompleteFocusSession}
-            onClose={() => setShowFocusTimer(false)}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showTypographyStudio && (
+            <TypographyStudioModal
+              selectedFont={(prefs.selected_font || 'space_grotesk') as FontKey}
+              onSelectFont={(f) => void updatePref('selected_font', f)}
+              onClose={() => setShowTypographyStudio(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {showBackupModal && (
-          <BackupModal
-            trackers={trackers}
-            entries={entries}
-            selectedTrackerId={selectedTracker?.id ?? ''}
-            snapshots={snapshots}
-            onCreateSnapshot={async (name) => {
-              await createLocalSnapshot(name);
-              setSnapshots(await db.snapshots.orderBy('createdAt').reverse().toArray());
-            }}
-            onRestoreSnapshot={async (snap) => {
-              const preview = parseBackupJson(snap.payloadJson);
-              await applyBackupImport(preview.payload, 'replace', {
-                snapshotLabel: `Before restoring "${snap.name}"`,
-              });
-              await reloadFromDb();
-            }}
-            onDeleteSnapshot={async (id) => {
-              await deleteLocalSnapshot(id);
-              setSnapshots(await db.snapshots.orderBy('createdAt').reverse().toArray());
-            }}
-            onApplyImport={async (preview: ParsedBackupPreview, mode) => {
-              await applyBackupImport(preview.payload, mode);
-              await reloadFromDb();
-            }}
-            onOpenSyncModal={() => setShowSyncModal(true)}
-            onClose={() => setShowBackupModal(false)}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showSyncModal && (
-          <CrossDeviceSyncModal
-            initialPreview={incomingSyncPreview}
-            syncStatus={syncStatus}
-            onSyncNow={() => cloudSyncManager.syncNow({ force: true })}
-            onResolveConflict={(id, choice) =>
-              cloudSyncManager.resolveConflict(id, choice)
-            }
-            onConfirmAccountSwitch={() => cloudSyncManager.confirmAccountSwitch()}
-            onCancelAccountSwitch={() => cloudSyncManager.cancelAccountSwitch()}
-            onApplyImport={async (preview: ParsedBackupPreview, mode) => {
-              await applyBackupImport(preview.payload, mode);
-              await reloadFromDb();
-            }}
-            onClose={() => {
-              setShowSyncModal(false);
-              setIncomingSyncPreview(null);
-            }}
-          />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {showSupporterVault && (
-          <SupporterVaultModal
-            prefs={prefs}
-            onActivateSupporter={(tier) => {
-              const bonus = tier === 'champion' ? 12 : tier === 'builder' ? 6 : 3;
-              const currentFreezes =
-                parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
-              void updatePrefsBulk(
-                {
-                  is_supporter: 'true',
-                  supporter_tier: tier,
-                  supporter_badge_enabled: 'true',
-                  supporter_vault_freezes: String(Math.max(currentFreezes, bonus)),
-                },
-                'Unable to save supporter activation.'
-              );
-              triggerCelebration(null, 'milestone');
-            }}
-            onToggleBadge={() =>
-              void updatePref(
-                'supporter_badge_enabled',
-                prefs.supporter_badge_enabled === 'false' ? 'true' : 'false'
-              )
-            }
-            onReplenishFreezes={(amt) => {
-              const currentFreezes =
-                parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
-              void updatePref(
-                'supporter_vault_freezes',
-                String(currentFreezes + amt)
-              );
-            }}
-            onFreezeToday={() => {
-              const todayStr = getEffectiveTodayDate(
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {habitEditorTarget !== undefined && (
+            <HabitEditorModal
+              tracker={habitEditorTarget}
+              todayStr={getEffectiveTodayDate(
                 parseInt(prefs.day_rollover_hour || '0', 10) || 0
-              );
-              void handleFreezeDate(todayStr).catch(() => {});
-            }}
-            onClose={() => setShowSupporterVault(false)}
-          />
-        )}
-      </AnimatePresence>
+              )}
+              onSave={handleSaveTracker}
+              onArchiveToggle={
+                habitEditorTarget ? handleArchiveToggle : undefined
+              }
+              onDelete={
+                habitEditorTarget ? handleDeleteTracker : undefined
+              }
+              onClose={() => setHabitEditorTarget(undefined)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {showArchivedModal && (
-          <ArchivedHabitsModal
-            archivedTrackers={archivedTrackers}
-            onRestore={(t) => void handleArchiveToggle(t).catch(() => {})}
-            onDelete={(t) => handleDeleteTracker(t)}
-            onClose={() => setShowArchivedModal(false)}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {dayDetailTarget && (
+            <DayDetailSheet
+              tracker={dayDetailTarget.tracker}
+              dateString={dayDetailTarget.dateString}
+              entry={
+                entries.find(
+                  (e) =>
+                    e.trackerId === dayDetailTarget.tracker.id &&
+                    e.dateString === dayDetailTarget.dateString
+                ) ?? null
+              }
+              isFrozen={
+                prefs.streak_freeze_date === dayDetailTarget.dateString ||
+                (prefs.streak_freeze_history || '')
+                  .split(',')
+                  .includes(dayDetailTarget.dateString)
+              }
+              vaultFreezes={parseInt(prefs.supporter_vault_freezes || '0', 10) || 0}
+              onSave={(count, notes) =>
+                upsertEntry(
+                  dayDetailTarget.tracker.id,
+                  dayDetailTarget.dateString,
+                  count,
+                  notes
+                )
+              }
+              onDelete={async () => {
+                const existing = entries.find(
+                  (e) =>
+                    e.trackerId === dayDetailTarget.tracker.id &&
+                    e.dateString === dayDetailTarget.dateString
+                );
+                if (existing?.id === undefined) return;
+                try {
+                  checkInCoordinatorRef.current.invalidateForEntry(
+                    dayDetailTarget.tracker.id,
+                    dayDetailTarget.dateString
+                  );
+                  setUndoState(checkInCoordinatorRef.current.getUndo());
+                  const { entries: nextEntries } = await deleteHabitEntry(existing.id);
+                  setEntries(nextEntries);
+                  setDbError(null);
+                } catch (err) {
+                  reportDbError(err, 'Unable to delete log entry.');
+                  throw err;
+                }
+              }}
+              onFreezeDate={(ds) => handleFreezeDate(ds)}
+              onOpenHabitSettings={() => {
+                const t = dayDetailTarget.tracker;
+                setDayDetailTarget(null);
+                setHabitEditorTarget(t);
+              }}
+              onClose={() => setDayDetailTarget(null)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {showVacationModal && (
-          <VacationModeModal
-            prefs={prefs}
-            onSave={(enabled, start, end) =>
-              updatePrefsBulk(
-                {
-                  vacation_enabled: enabled ? 'true' : 'false',
-                  vacation_start_date: start,
-                  vacation_end_date: end,
-                },
-                'Unable to save Vacation Mode settings.',
-                true
-              )
-            }
-            onClose={() => setShowVacationModal(false)}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {journalDateTarget && selectedTracker && (
+            <DailyJournalModal
+              tracker={selectedTracker}
+              dateString={journalDateTarget}
+              entries={entries}
+              onSaveJournal={async (ds, notes) => {
+                try {
+                  checkInCoordinatorRef.current.invalidateForEntry(
+                    selectedTracker.id,
+                    ds
+                  );
+                  setUndoState(checkInCoordinatorRef.current.getUndo());
+                  const { entries: nextEntries } = await saveJournalEntry(
+                    selectedTracker.id,
+                    ds,
+                    notes
+                  );
+                  setEntries(nextEntries);
+                  setDbError(null);
+                } catch (err) {
+                  reportDbError(err, 'Unable to save journal reflection.');
+                  throw err;
+                }
+              }}
+              onClose={() => setJournalDateTarget(null)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {showPastLogModal && (
-          <PastLogModal
-            trackers={trackers.filter((t) => !t.isArchived)}
-            defaultTrackerId={selectedTracker?.id ?? ''}
-            onSaveLog={(tid, ds, count, notes) => upsertEntry(tid, ds, count, notes)}
-            onClose={() => setShowPastLogModal(false)}
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showFocusTimer && (
+            <FocusTimerSheet
+              trackers={trackers}
+              activeTracker={selectedTracker}
+              session={focusSession}
+              onUpdateSession={updateFocusSession}
+              onCompleteSession={handleCompleteFocusSession}
+              onClose={() => setShowFocusTimer(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
-      <AnimatePresence>
-        {(showFirstRunOnboarding || showOnboardingReview) && (
-          <OnboardingModal
-            isReviewMode={!showFirstRunOnboarding && showOnboardingReview}
-            existingTrackerIds={trackers.map((t) => t.id)}
-            onComplete={handleCompleteOnboarding}
-            onOpenBackupImport={() => {
-              setShowOnboardingReview(false);
-              setShowBackupModal(true);
-            }}
-            onDismissReview={
-              showOnboardingReview && !showFirstRunOnboarding
-                ? () => setShowOnboardingReview(false)
-                : undefined
-            }
-          />
-        )}
-      </AnimatePresence>
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showBackupModal && (
+            <BackupModal
+              trackers={trackers}
+              entries={entries}
+              selectedTrackerId={selectedTracker?.id ?? ''}
+              snapshots={snapshots}
+              onCreateSnapshot={async (name) => {
+                await createLocalSnapshot(name);
+                setSnapshots(await db.snapshots.orderBy('createdAt').reverse().toArray());
+              }}
+              onRestoreSnapshot={async (snap) => {
+                const preview = parseBackupJson(snap.payloadJson);
+                await applyBackupImport(preview.payload, 'replace', {
+                  snapshotLabel: `Before restoring "${snap.name}"`,
+                });
+                await reloadFromDb();
+              }}
+              onDeleteSnapshot={async (id) => {
+                await deleteLocalSnapshot(id);
+                setSnapshots(await db.snapshots.orderBy('createdAt').reverse().toArray());
+              }}
+              onApplyImport={async (preview: ParsedBackupPreview, mode) => {
+                await applyBackupImport(preview.payload, mode);
+                await reloadFromDb();
+              }}
+              onOpenSyncModal={() => setShowSyncModal(true)}
+              onClose={() => setShowBackupModal(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showSyncModal && (
+            <CrossDeviceSyncModal
+              initialPreview={incomingSyncPreview}
+              syncStatus={syncStatus}
+              onSyncNow={() => cloudSyncManager.syncNow({ force: true })}
+              onResolveConflict={(id, choice) =>
+                cloudSyncManager.resolveConflict(id, choice)
+              }
+              onConfirmAccountSwitch={() => cloudSyncManager.confirmAccountSwitch()}
+              onCancelAccountSwitch={() => cloudSyncManager.cancelAccountSwitch()}
+              onApplyImport={async (preview: ParsedBackupPreview, mode) => {
+                await applyBackupImport(preview.payload, mode);
+                await reloadFromDb();
+              }}
+              onClose={() => {
+                setShowSyncModal(false);
+                setIncomingSyncPreview(null);
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showSupporterVault && (
+            <SupporterVaultModal
+              prefs={prefs}
+              onActivateSupporter={(tier) => {
+                const bonus = tier === 'champion' ? 12 : tier === 'builder' ? 6 : 3;
+                const currentFreezes =
+                  parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
+                void updatePrefsBulk(
+                  {
+                    is_supporter: 'true',
+                    supporter_tier: tier,
+                    supporter_badge_enabled: 'true',
+                    supporter_vault_freezes: String(Math.max(currentFreezes, bonus)),
+                  },
+                  'Unable to save supporter activation.'
+                );
+                triggerCelebration(null, 'milestone');
+              }}
+              onToggleBadge={() =>
+                void updatePref(
+                  'supporter_badge_enabled',
+                  prefs.supporter_badge_enabled === 'false' ? 'true' : 'false'
+                )
+              }
+              onReplenishFreezes={(amt) => {
+                const currentFreezes =
+                  parseInt(prefs.supporter_vault_freezes || '0', 10) || 0;
+                void updatePref(
+                  'supporter_vault_freezes',
+                  String(currentFreezes + amt)
+                );
+              }}
+              onFreezeToday={() => {
+                const todayStr = getEffectiveTodayDate(
+                  parseInt(prefs.day_rollover_hour || '0', 10) || 0
+                );
+                void handleFreezeDate(todayStr).catch(() => {});
+              }}
+              onClose={() => setShowSupporterVault(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showArchivedModal && (
+            <ArchivedHabitsModal
+              archivedTrackers={archivedTrackers}
+              onRestore={(t) => void handleArchiveToggle(t).catch(() => {})}
+              onDelete={(t) => handleDeleteTracker(t)}
+              onClose={() => setShowArchivedModal(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showVacationModal && (
+            <VacationModeModal
+              prefs={prefs}
+              onSave={(enabled, start, end) =>
+                updatePrefsBulk(
+                  {
+                    vacation_enabled: enabled ? 'true' : 'false',
+                    vacation_start_date: start,
+                    vacation_end_date: end,
+                  },
+                  'Unable to save Vacation Mode settings.',
+                  true
+                )
+              }
+              onClose={() => setShowVacationModal(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {showPastLogModal && (
+            <PastLogModal
+              trackers={trackers.filter((t) => !t.isArchived)}
+              defaultTrackerId={selectedTracker?.id ?? ''}
+              onSaveLog={(tid, ds, count, notes) => upsertEntry(tid, ds, count, notes)}
+              onClose={() => setShowPastLogModal(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {(showFirstRunOnboarding || showOnboardingReview) && (
+            <OnboardingModal
+              isReviewMode={!showFirstRunOnboarding && showOnboardingReview}
+              existingTrackerIds={trackers.map((t) => t.id)}
+              onComplete={handleCompleteOnboarding}
+              onOpenBackupImport={() => {
+                setShowOnboardingReview(false);
+                setShowBackupModal(true);
+              }}
+              onDismissReview={
+                showOnboardingReview && !showFirstRunOnboarding
+                  ? () => setShowOnboardingReview(false)
+                  : undefined
+              }
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
     </ThemeProvider>
   );
 }

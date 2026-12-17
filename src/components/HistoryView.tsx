@@ -19,7 +19,11 @@ import {
   startConfirmDelete,
 } from '../utils/deleteConfirmation';
 import { useDialogFocus } from '../utils/a11y';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { getMotionTimings } from '../utils/motion';
 import { MotionBackdrop, MotionDialogPanel } from './MotionPrimitives';
+
+const HISTORY_PAGE_SIZE = 60;
 
 interface HistoryViewProps {
   trackers: Tracker[];
@@ -32,7 +36,7 @@ interface HistoryViewProps {
 
 type RangeFilter = 'all' | 'month' | '30d' | 'year';
 
-export const HistoryView: React.FC<HistoryViewProps> = ({
+export const HistoryView: React.FC<HistoryViewProps> = React.memo(({
   trackers,
   entries,
   prefs,
@@ -40,17 +44,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onDeleteEntry,
   onOpenAddPastLog,
 }) => {
-  const { theme, accentSafe, onPrimary } = useTheme();
+  const { theme, accentSafe, onPrimary, refreshRate } = useTheme();
+  const prefersReduced = usePrefersReducedMotion();
+  const timings = getMotionTimings(refreshRate, prefersReduced);
   const deleteDialogRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const [range, setRange] = useState<RangeFilter>('all');
   const [notesOnly, setNotesOnly] = useState(false);
   const [moodFilter, setMoodFilter] = useState<string | null>(null);
   const [habitFilter, setHabitFilter] = useState<string>('all');
+  const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
   const [deleteState, setDeleteState] = useState(() =>
     initialDeleteState<HabitEntry>()
   );
   useDialogFocus(deleteDialogRef, Boolean(deleteState.pendingTarget));
+
+  useEffect(() => {
+    setVisibleCount(HISTORY_PAGE_SIZE);
+  }, [search, range, notesOnly, moodFilter, habitFilter]);
 
   useEffect(() => {
     if (!deleteState.pendingTarget) return;
@@ -77,33 +88,39 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return entries
-      .filter((e) => e.count > 0 || (e.notes && e.notes.trim().length > 0))
-      .filter((e) => {
-        if (habitFilter !== 'all' && e.trackerId !== habitFilter) return false;
-        if (range === 'month' && !e.dateString.startsWith(monthPrefix)) return false;
-        if (range === 'year' && !e.dateString.startsWith(yearPrefix)) return false;
-        if (range === '30d' && e.dateString < cutoff30) return false;
+    const matched: Array<{ entry: HabitEntry; mood: string | null; text: string }> = [];
 
-        const { mood, text } = parseMoodFromNotes(e.notes);
-        if (notesOnly && text.trim().length === 0) return false;
-        if (moodFilter && mood !== moodFilter) return false;
+    for (const e of entries) {
+      const hasNotesText = Boolean(e.notes && e.notes.trim().length > 0);
+      if (e.count <= 0 && !hasNotesText) continue;
+      if (habitFilter !== 'all' && e.trackerId !== habitFilter) continue;
+      if (range === 'month' && !e.dateString.startsWith(monthPrefix)) continue;
+      if (range === 'year' && !e.dateString.startsWith(yearPrefix)) continue;
+      if (range === '30d' && e.dateString < cutoff30) continue;
 
-        if (q) {
-          const tTitle = trackerMap.get(e.trackerId)?.title.toLowerCase() ?? '';
-          const hit =
-            e.dateString.toLowerCase().includes(q) ||
-            text.toLowerCase().includes(q) ||
-            tTitle.includes(q);
-          if (!hit) return false;
-        }
-        return true;
-      })
-      .sort((a, b) =>
-        b.dateString !== a.dateString
-          ? b.dateString.localeCompare(a.dateString)
-          : b.timestamp - a.timestamp
-      );
+      const { mood, text } = parseMoodFromNotes(e.notes);
+      const trimmedText = text.trim();
+      if (notesOnly && trimmedText.length === 0) continue;
+      if (moodFilter && mood !== moodFilter) continue;
+
+      if (q) {
+        const tTitle = trackerMap.get(e.trackerId)?.title.toLowerCase() ?? '';
+        const hit =
+          e.dateString.toLowerCase().includes(q) ||
+          text.toLowerCase().includes(q) ||
+          tTitle.includes(q);
+        if (!hit) continue;
+      }
+
+      matched.push({ entry: e, mood, text });
+    }
+
+    matched.sort((a, b) =>
+      b.entry.dateString !== a.entry.dateString
+        ? b.entry.dateString.localeCompare(a.entry.dateString)
+        : b.entry.timestamp - a.entry.timestamp
+    );
+    return matched;
   }, [
     entries,
     habitFilter,
@@ -121,13 +138,19 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     let totalCount = 0;
     const days = new Set<string>();
     let withNotes = 0;
-    for (const e of filteredEntries) {
-      totalCount += e.count;
-      days.add(e.dateString);
-      if (parseMoodFromNotes(e.notes).text.trim().length > 0) withNotes++;
+    for (const item of filteredEntries) {
+      totalCount += item.entry.count;
+      days.add(item.entry.dateString);
+      if (item.text.trim().length > 0) withNotes++;
     }
     return { totalCount, activeDays: days.size, withNotes };
   }, [filteredEntries]);
+
+  const visibleEntries = useMemo(
+    () => filteredEntries.slice(0, visibleCount),
+    [filteredEntries, visibleCount]
+  );
+  const remainingCount = Math.max(0, filteredEntries.length - visibleEntries.length);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -214,7 +237,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 >
                   {active && (
                     <motion.span
-                      layoutId="history_range_pill"
+                      layoutId={prefersReduced ? undefined : 'history_range_pill'}
+                      transition={timings.microSpring}
                       className="absolute inset-0 rounded-lg"
                       style={{ backgroundColor: theme.primary }}
                     />
@@ -319,95 +343,108 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5">
-              <AnimatePresence initial={false}>
-                {filteredEntries.map((entry, idx) => {
-                  const tracker = trackerMap.get(entry.trackerId);
-                  const { mood, text } = parseMoodFromNotes(entry.notes);
-                  const tAccent = tracker?.accentColor || theme.primary;
-                  return (
-                    <motion.div
-                      layout
-                      key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      transition={{ delay: Math.min(idx * 0.02, 0.18) }}
-                      className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <div
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
-                          style={{ backgroundColor: rgba(tAccent, 0.14) }}
-                        >
-                          {tracker?.icon ?? '✨'}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
-                              {tracker?.title ?? entry.trackerId}
-                            </span>
-                            <span className="text-xs" style={{ color: theme.textSecondary }}>
-                              {formatDisplayDate(entry.dateString)}
-                            </span>
-                            {mood && <span className="text-sm">{mood}</span>}
-                          </div>
-                          <p
-                            className="mt-0.5 text-xs font-semibold tabular-nums"
-                            style={{
-                              color:
-                                tracker?.type === 'bad' && entry.count > 0
-                                  ? theme.isDark
-                                    ? '#F87171'
-                                    : '#B91C1C'
-                                  : accentSafe,
-                            }}
-                          >
-                            {tracker?.type === 'bad'
-                              ? entry.count > 0
-                                ? `Relapse: ${entry.count}×`
-                                : 'Clean day (0 relapses)'
-                              : `Count: ${entry.count}${tracker ? ` / ${tracker.targetCount}` : ''}`}
-                          </p>
-                          {text.trim() && (
-                            <p
-                              className="mt-1.5 text-sm leading-relaxed"
-                              style={{ color: theme.textPrimary }}
-                            >
-                              {text}
-                            </p>
-                          )}
-                        </div>
+              {visibleEntries.map(({ entry, mood, text }) => {
+                const tracker = trackerMap.get(entry.trackerId);
+                const tAccent = tracker?.accentColor || theme.primary;
+                return (
+                  <div
+                    key={`${entry.trackerId}_${entry.dateString}_${entry.id ?? ''}`}
+                    className="flex items-start justify-between gap-3 rounded-3xl p-4 glass-card"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <div
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
+                        style={{ backgroundColor: rgba(tAccent, 0.14) }}
+                      >
+                        {tracker?.icon ?? '✨'}
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        {tracker && (
-                          <motion.button
-                            whileHover={{ scale: 1.08 }}
-                            whileTap={{ scale: 0.88 }}
-                            onClick={() => onEditEntry(tracker, entry.dateString)}
-                            aria-label={`Edit ${tracker.title} log for ${entry.dateString}`}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                            {tracker?.title ?? entry.trackerId}
+                          </span>
+                          <span className="text-xs" style={{ color: theme.textSecondary }}>
+                            {formatDisplayDate(entry.dateString)}
+                          </span>
+                          {mood && <span className="text-sm">{mood}</span>}
+                        </div>
+                        <p
+                          className="mt-0.5 text-xs font-semibold tabular-nums"
+                          style={{
+                            color:
+                              tracker?.type === 'bad' && entry.count > 0
+                                ? theme.isDark
+                                  ? '#F87171'
+                                  : '#B91C1C'
+                                : accentSafe,
+                          }}
+                        >
+                          {tracker?.type === 'bad'
+                            ? entry.count > 0
+                              ? `Relapse: ${entry.count}×`
+                              : 'Clean day (0 relapses)'
+                            : `Count: ${entry.count}${tracker ? ` / ${tracker.targetCount}` : ''}`}
+                        </p>
+                        {text.trim() && (
+                          <p
+                            className="mt-1.5 text-sm leading-relaxed"
                             style={{ color: theme.textPrimary }}
                           >
-                            <Edit3 className="h-4 w-4" />
-                          </motion.button>
+                            {text}
+                          </p>
                         )}
-                        <motion.button
-                          whileHover={{ scale: 1.08 }}
-                          whileTap={{ scale: 0.88 }}
-                          onClick={() =>
-                            setDeleteState((s) => requestDeleteTarget(s, entry))
-                          }
-                          aria-label={`Delete ${tracker?.title ?? entry.trackerId} log for ${entry.dateString}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-700 dark:text-red-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </motion.button>
                       </div>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {tracker && (
+                        <button
+                          type="button"
+                          onClick={() => onEditEntry(tracker, entry.dateString)}
+                          aria-label={`Edit ${tracker.title} log for ${entry.dateString}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle transition-transform duration-150 hover:scale-105 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
+                          style={{ color: theme.textPrimary }}
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteState((s) => requestDeleteTarget(s, entry))
+                        }
+                        aria-label={`Delete ${tracker?.title ?? entry.trackerId} log for ${entry.dateString}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-700 dark:text-red-400 transition-transform duration-150 hover:scale-105 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {remainingCount > 0 && (
+                <div className="flex items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((n) => n + HISTORY_PAGE_SIZE)}
+                    className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    Show {Math.min(HISTORY_PAGE_SIZE, remainingCount)} more ({remainingCount} remaining)
+                  </button>
+                  {remainingCount > HISTORY_PAGE_SIZE && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount(filteredEntries.length)}
+                      className="min-h-[40px] rounded-2xl px-4 py-2 text-xs font-medium glass-subtle"
+                      style={{ color: theme.textSecondary }}
+                    >
+                      Show all ({filteredEntries.length})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -519,4 +556,4 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       </AnimatePresence>
     </div>
   );
-};
+});
