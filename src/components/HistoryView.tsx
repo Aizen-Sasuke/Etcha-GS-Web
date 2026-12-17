@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, Edit3, FileText, Plus, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Edit3, FileText, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { HabitEntry, MOOD_OPTIONS, PreferencesMap, Tracker } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { contrastOn, rgba } from '../theme/contrast';
@@ -152,6 +152,21 @@ export const HistoryView: React.FC<HistoryViewProps> = React.memo(({
   );
   const remainingCount = Math.max(0, filteredEntries.length - visibleEntries.length);
 
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    range !== 'all' ||
+    notesOnly ||
+    moodFilter !== null ||
+    habitFilter !== 'all';
+
+  const resetFilters = () => {
+    setSearch('');
+    setRange('all');
+    setNotesOnly(false);
+    setMoodFilter(null);
+    setHabitFilter('all');
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Header */}
@@ -190,9 +205,20 @@ export const HistoryView: React.FC<HistoryViewProps> = React.memo(({
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Search history logs"
               placeholder="Search notes, YYYY-MM-DD, or habit..."
-              className="theme-input min-h-[42px] w-full rounded-2xl pl-10 pr-4 text-sm"
+              className="theme-input min-h-[42px] w-full rounded-2xl pl-10 pr-10 text-sm"
               style={{ color: theme.textPrimary }}
             />
+            {search.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search query"
+                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl glass-subtle"
+                style={{ color: theme.textSecondary }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <select
@@ -331,15 +357,61 @@ export const HistoryView: React.FC<HistoryViewProps> = React.memo(({
               </p>
             </div>
           </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold glass-subtle"
+              style={{ color: accentSafe }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Filters</span>
+            </button>
+          )}
         </section>
 
         {/* Log Cards Feed */}
         <div className="min-w-0 lg:col-span-8">
           {filteredEntries.length === 0 ? (
-            <div className="rounded-3xl p-10 text-center glass-card">
-              <p className="text-sm font-medium" style={{ color: theme.textSecondary }}>
-                No log entries match your current filters.
-              </p>
+            <div className="rounded-3xl p-10 text-center glass-card space-y-3">
+              {entries.length === 0 ? (
+                <>
+                  <p className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                    No Check-Ins Logged Yet
+                  </p>
+                  <p className="text-xs" style={{ color: theme.textSecondary }}>
+                    Check in on Today or add a past log to build your searchable history.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenAddPastLog}
+                    className="theme-cta inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Add Past Log</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-bold" style={{ color: theme.textPrimary }}>
+                    No Matching Logs
+                  </p>
+                  <p className="text-xs" style={{ color: theme.textSecondary }}>
+                    No log entries match your current search or filters.
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle"
+                      style={{ color: accentSafe }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Clear All Filters</span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -396,13 +468,13 @@ export const HistoryView: React.FC<HistoryViewProps> = React.memo(({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {tracker && (
                         <button
                           type="button"
                           onClick={() => onEditEntry(tracker, entry.dateString)}
                           aria-label={`Edit ${tracker.title} log for ${entry.dateString}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle transition-transform duration-150 hover:scale-105 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle transition-transform duration-150 hover:scale-105 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
                           style={{ color: theme.textPrimary }}
                         >
                           <Edit3 className="h-4 w-4" />
@@ -414,7 +486,7 @@ export const HistoryView: React.FC<HistoryViewProps> = React.memo(({
                           setDeleteState((s) => requestDeleteTarget(s, entry))
                         }
                         aria-label={`Delete ${tracker?.title ?? entry.trackerId} log for ${entry.dateString}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle text-red-700 dark:text-red-400 transition-transform duration-150 hover:scale-105 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
+                        className="flex h-10 w-10 items-center justify-center rounded-xl glass-subtle text-red-700 dark:text-red-400 transition-transform duration-150 hover:scale-105 active:scale-90 motion-reduce:transition-none motion-reduce:transform-none"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

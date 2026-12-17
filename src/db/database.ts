@@ -890,6 +890,183 @@ export async function quickCheckInEntry(
   }
 }
 
+async function restoreEntryInsideTx(
+  trackerId: string,
+  dateString: string,
+  prevEntry: HabitEntry | null,
+  now: number,
+  deviceId: string
+): Promise<HabitEntry | null> {
+  const current = await db.entries
+    .where('[trackerId+dateString]')
+    .equals([trackerId, dateString])
+    .first();
+  const entityId = `${trackerId}__${dateString}`;
+
+  if (!prevEntry) {
+    if (current?.id !== undefined) {
+      await db.entries.delete(current.id);
+      await enqueueSyncMutationInsideTx('entry', entityId, 'delete', now, deviceId);
+    }
+    return null;
+  }
+
+  if (current?.id !== undefined) {
+    const restoredEntry: HabitEntry = {
+      ...prevEntry,
+      id: current.id,
+      updatedAt: now,
+      deviceId,
+    };
+    await db.entries.put(restoredEntry);
+    await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
+    return restoredEntry;
+  }
+
+  const toAdd: HabitEntry = {
+    trackerId: prevEntry.trackerId,
+    dateString: prevEntry.dateString,
+    count: prevEntry.count,
+    timestamp: prevEntry.timestamp,
+    notes: prevEntry.notes,
+    updatedAt: now,
+    deviceId,
+  };
+  const id = await db.entries.add(toAdd);
+  await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
+  return { ...toAdd, id };
+}
+
+export async function stepHabitEntryCount(
+  trackerId: string,
+  dateString: string,
+  delta: number
+): Promise<{
+  entry: HabitEntry | null;
+  prevEntry: HabitEntry | null;
+  entries: HabitEntry[];
+}> {
+  validateEntryKey(trackerId, dateString);
+  if (!Number.isFinite(delta)) {
+    throw new Error('Count adjustment must be a valid number.');
+  }
+  const intDelta = Math.trunc(delta);
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const existing = await db.entries
+            .where('[trackerId+dateString]')
+            .equals([trackerId, dateString])
+            .first();
+          const prevEntry: HabitEntry | null = existing ? { ...existing } : null;
+          const nextCount = Math.max(
+            0,
+            Math.min(10000, (existing?.count ?? 0) + intDelta)
+          );
+          const saved = await upsertEntryInsideTx(
+            trackerId,
+            dateString,
+            nextCount,
+            existing?.notes ?? null,
+            existing
+          );
+          const entries = await db.entries.toArray();
+          return { entry: saved, prevEntry, entries };
+        }
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to update today check-in count.');
+  }
+}
+
+export async function batchCompleteEntries(
+  targets: Array<{ trackerId: string; targetCount: number }>,
+  dateString: string
+): Promise<{
+  completedCount: number;
+  prevEntries: Array<{ trackerId: string; prevEntry: HabitEntry | null }>;
+  entries: HabitEntry[];
+}> {
+  if (!isValidDateKey(dateString)) {
+    throw new Error(`Invalid entry date "${dateString}".`);
+  }
+  const uniqueTargets = new Map<string, number>();
+  for (const item of targets) {
+    if (!item.trackerId || !item.trackerId.trim()) continue;
+    const safeTarget = Math.max(
+      1,
+      Math.min(10000, Math.floor(item.targetCount || 1))
+    );
+    uniqueTargets.set(item.trackerId, safeTarget);
+  }
+  if (uniqueTargets.size === 0) {
+    return {
+      completedCount: 0,
+      prevEntries: [],
+      entries: await db.entries.toArray(),
+    };
+  }
+
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const prevEntries: Array<{
+            trackerId: string;
+            prevEntry: HabitEntry | null;
+          }> = [];
+          let completedCount = 0;
+
+          for (const [trackerId, safeTarget] of uniqueTargets.entries()) {
+            const existing = await db.entries
+              .where('[trackerId+dateString]')
+              .equals([trackerId, dateString])
+              .first();
+            const currentCount = existing?.count ?? 0;
+            if (currentCount >= safeTarget) continue;
+
+            prevEntries.push({
+              trackerId,
+              prevEntry: existing ? { ...existing } : null,
+            });
+            await upsertEntryInsideTx(
+              trackerId,
+              dateString,
+              safeTarget,
+              existing?.notes ?? null,
+              existing
+            );
+            completedCount++;
+          }
+
+          const entries = await db.entries.toArray();
+          return { completedCount, prevEntries, entries };
+        }
+      )
+    );
+    if (result.completedCount > 0) {
+      notifyLocalMutation();
+    }
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to complete scheduled habits.');
+  }
+}
+
 export async function undoEntryMutation(
   trackerId: string,
   dateString: string,
@@ -905,44 +1082,15 @@ export async function undoEntryMutation(
         db.syncQueue,
         db.tombstones,
         async () => {
-          const current = await db.entries
-            .where('[trackerId+dateString]')
-            .equals([trackerId, dateString])
-            .first();
           const deviceId = await getOrCreateDeviceIdInsideTx();
           const now = Date.now();
-          const entityId = `${trackerId}__${dateString}`;
-
-          let restoredEntry: HabitEntry | null = null;
-          if (!prevEntry) {
-            if (current?.id !== undefined) {
-              await db.entries.delete(current.id);
-              await enqueueSyncMutationInsideTx('entry', entityId, 'delete', now, deviceId);
-            }
-          } else if (current?.id !== undefined) {
-            restoredEntry = {
-              ...prevEntry,
-              id: current.id,
-              updatedAt: now,
-              deviceId,
-            };
-            await db.entries.put(restoredEntry);
-            await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
-          } else {
-            const toAdd: HabitEntry = {
-              trackerId: prevEntry.trackerId,
-              dateString: prevEntry.dateString,
-              count: prevEntry.count,
-              timestamp: prevEntry.timestamp,
-              notes: prevEntry.notes,
-              updatedAt: now,
-              deviceId,
-            };
-            const id = await db.entries.add(toAdd);
-            restoredEntry = { ...toAdd, id };
-            await enqueueSyncMutationInsideTx('entry', entityId, 'upsert', now, deviceId);
-          }
-
+          const restoredEntry = await restoreEntryInsideTx(
+            trackerId,
+            dateString,
+            prevEntry,
+            now,
+            deviceId
+          );
           const entries = await db.entries.toArray();
           return { restoredEntry, entries };
         }
@@ -952,6 +1100,45 @@ export async function undoEntryMutation(
     return result;
   } catch (err) {
     throw formatDatabaseError(err, 'Unable to undo check-in.');
+  }
+}
+
+export async function undoBatchEntryMutations(
+  dateString: string,
+  restores: Array<{ trackerId: string; prevEntry: HabitEntry | null }>
+): Promise<{ entries: HabitEntry[] }> {
+  if (!isValidDateKey(dateString)) {
+    throw new Error(`Invalid entry date "${dateString}".`);
+  }
+  try {
+    const result = await serializeEntryMutation(() =>
+      db.transaction(
+        'rw',
+        db.entries,
+        db.preferences,
+        db.syncQueue,
+        db.tombstones,
+        async () => {
+          const deviceId = await getOrCreateDeviceIdInsideTx();
+          const now = Date.now();
+          for (const item of restores) {
+            await restoreEntryInsideTx(
+              item.trackerId,
+              dateString,
+              item.prevEntry,
+              now,
+              deviceId
+            );
+          }
+          const entries = await db.entries.toArray();
+          return { entries };
+        }
+      )
+    );
+    notifyLocalMutation();
+    return result;
+  } catch (err) {
+    throw formatDatabaseError(err, 'Unable to undo batch check-in.');
   }
 }
 
@@ -1293,6 +1480,8 @@ export interface UndoMutationRecord {
   trackerTitle: string;
   dateString: string;
   prevEntry: HabitEntry | null;
+  batchRestores?: Array<{ trackerId: string; prevEntry: HabitEntry | null }>;
+  label?: string;
 }
 
 export function createCheckInUndoCoordinator() {
@@ -1310,10 +1499,13 @@ export function createCheckInUndoCoordinator() {
     },
     invalidateForEntry(trackerId: string, dateString?: string): void {
       if (!currentUndo) return;
-      if (
+      const matchesSingle =
         currentUndo.trackerId === trackerId &&
-        (dateString === undefined || currentUndo.dateString === dateString)
-      ) {
+        (dateString === undefined || currentUndo.dateString === dateString);
+      const matchesBatch =
+        Boolean(currentUndo.batchRestores?.some((item) => item.trackerId === trackerId)) &&
+        (dateString === undefined || currentUndo.dateString === dateString);
+      if (matchesSingle || matchesBatch) {
         currentUndo = null;
       }
     },
@@ -1348,6 +1540,76 @@ export function createCheckInUndoCoordinator() {
         inFlightCheckIns--;
       }
     },
+    async step(
+      tracker: Pick<Tracker, 'id' | 'title'>,
+      dateString: string,
+      delta: number
+    ): Promise<{
+      entry: HabitEntry | null;
+      prevEntry: HabitEntry | null;
+      entries: HabitEntry[];
+      undoRecord: UndoMutationRecord | null;
+    }> {
+      const token = ++nextToken;
+      inFlightCheckIns++;
+      try {
+        const result = await stepHabitEntryCount(tracker.id, dateString, delta);
+        if (token === nextToken) {
+          currentUndo = {
+            token,
+            trackerId: tracker.id,
+            trackerTitle: tracker.title,
+            dateString,
+            prevEntry: result.prevEntry,
+            label:
+              delta < 0
+                ? `Removed 1 check-in from ${tracker.title} for today`
+                : `Logged ${tracker.title} for today`,
+          };
+        }
+        return {
+          ...result,
+          undoRecord: currentUndo,
+        };
+      } finally {
+        inFlightCheckIns--;
+      }
+    },
+    async batchCheckIn(
+      trackers: Array<Pick<Tracker, 'id' | 'title' | 'targetCount'>>,
+      dateString: string
+    ): Promise<{
+      completedCount: number;
+      entries: HabitEntry[];
+      undoRecord: UndoMutationRecord | null;
+    }> {
+      const token = ++nextToken;
+      inFlightCheckIns++;
+      try {
+        const result = await batchCompleteEntries(
+          trackers.map((t) => ({ trackerId: t.id, targetCount: t.targetCount })),
+          dateString
+        );
+        if (result.completedCount > 0 && token === nextToken) {
+          currentUndo = {
+            token,
+            trackerId: trackers[0]?.id ?? '',
+            trackerTitle: `${result.completedCount} habit${result.completedCount === 1 ? '' : 's'}`,
+            dateString,
+            prevEntry: null,
+            batchRestores: result.prevEntries,
+            label: `Completed ${result.completedCount} due habit${result.completedCount === 1 ? '' : 's'} for today`,
+          };
+        }
+        return {
+          completedCount: result.completedCount,
+          entries: result.entries,
+          undoRecord: currentUndo,
+        };
+      } finally {
+        inFlightCheckIns--;
+      }
+    },
     async undo(): Promise<{
       restoredEntry: HabitEntry | null;
       entries: HabitEntry[];
@@ -1360,6 +1622,17 @@ export function createCheckInUndoCoordinator() {
       undoInFlight = true;
       currentUndo = null;
       try {
+        if (record.batchRestores && record.batchRestores.length > 0) {
+          const result = await undoBatchEntryMutations(
+            record.dateString,
+            record.batchRestores
+          );
+          return {
+            restoredEntry: null,
+            entries: result.entries,
+            undoneRecord: record,
+          };
+        }
         const result = await undoEntryMutation(
           record.trackerId,
           record.dateString,

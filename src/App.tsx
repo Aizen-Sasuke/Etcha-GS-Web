@@ -172,6 +172,7 @@ export default function App() {
   const [prefs, setPrefs] = useState<PreferencesMap>(DEFAULT_PREFERENCES);
   const [snapshots, setSnapshots] = useState<LocalSnapshot[]>([]);
   const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const [analyticsSubTab, setAnalyticsSubTab] = useState<'overview' | 'heatmap' | 'insights'>('overview');
 
   // Celebrations, Errors, Sync & Undo
   const [burstKey, setBurstKey] = useState(0);
@@ -180,6 +181,7 @@ export default function App() {
   const [checkInFeedback, setCheckInFeedback] =
     useState<CheckInFeedbackBanner | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() =>
     getDeferredSyncSnapshot()
@@ -229,7 +231,20 @@ export default function App() {
       if (feedbackTimerRef.current !== null) {
         clearTimeout(feedbackTimerRef.current);
       }
+      if (undoTimerRef.current !== null) {
+        clearTimeout(undoTimerRef.current);
+      }
     };
+  }, []);
+
+  const scheduleUndoBannerAutoHide = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      clearTimeout(undoTimerRef.current);
+    }
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoState(null);
+      undoTimerRef.current = null;
+    }, 10000);
   }, []);
 
   const reportDbError = useCallback((err: unknown, fallback: string) => {
@@ -484,6 +499,7 @@ export default function App() {
           );
         setEntries(nextEntries);
         setUndoState(undoRecord);
+        if (undoRecord) scheduleUndoBannerAutoHide();
         setDbError(null);
 
         const nextMetrics = computeTrackerMetrics(tracker, nextEntries, activePrefs);
@@ -520,13 +536,72 @@ export default function App() {
         reportDbError(err, 'Unable to record check-in.');
       }
     },
-    [reportDbError, triggerCelebration]
+    [reportDbError, scheduleUndoBannerAutoHide, triggerCelebration]
+  );
+
+  const handleStepCheckIn = useCallback(
+    async (tracker: Tracker, delta: number) => {
+      const activePrefs = prefsRef.current;
+      const rollover = parseInt(activePrefs.day_rollover_hour || '0', 10) || 0;
+      const todayStr = getEffectiveTodayDate(rollover);
+      try {
+        const { entries: nextEntries, undoRecord } =
+          await checkInCoordinatorRef.current.step(tracker, todayStr, delta);
+        setEntries(nextEntries);
+        setUndoState(undoRecord);
+        if (undoRecord) scheduleUndoBannerAutoHide();
+        setDbError(null);
+      } catch (err) {
+        reportDbError(err, 'Unable to adjust today check-in count.');
+      }
+    },
+    [reportDbError, scheduleUndoBannerAutoHide]
+  );
+
+  const handleBatchCompleteDue = useCallback(
+    async (dueTrackers: Tracker[]) => {
+      if (dueTrackers.length === 0) return;
+      const activePrefs = prefsRef.current;
+      const rollover = parseInt(activePrefs.day_rollover_hour || '0', 10) || 0;
+      const todayStr = getEffectiveTodayDate(rollover);
+      try {
+        const { completedCount, entries: nextEntries, undoRecord } =
+          await checkInCoordinatorRef.current.batchCheckIn(dueTrackers, todayStr);
+        setEntries(nextEntries);
+        setUndoState(undoRecord);
+        if (undoRecord) scheduleUndoBannerAutoHide();
+        setDbError(null);
+        if (completedCount > 0) {
+          triggerCelebration(dueTrackers[0]?.accentColor, 'goal');
+          if (feedbackTimerRef.current !== null) {
+            clearTimeout(feedbackTimerRef.current);
+          }
+          setCheckInFeedback({
+            id: Date.now(),
+            kind: 'goal_reached',
+            message: `Completed ${completedCount} scheduled habit${completedCount === 1 ? '' : 's'} for today!`,
+            milestoneValue: null,
+          });
+          feedbackTimerRef.current = window.setTimeout(() => {
+            setCheckInFeedback(null);
+            feedbackTimerRef.current = null;
+          }, 4200);
+        }
+      } catch (err) {
+        reportDbError(err, 'Unable to complete scheduled habits.');
+      }
+    },
+    [reportDbError, scheduleUndoBannerAutoHide, triggerCelebration]
   );
 
   const handleUndoLastCheckIn = useCallback(async () => {
     try {
       const result = await checkInCoordinatorRef.current.undo();
       if (!result) return;
+      if (undoTimerRef.current !== null) {
+        clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
+      }
       setEntries(result.entries);
       setUndoState(checkInCoordinatorRef.current.getUndo());
       setDbError(null);
@@ -535,6 +610,15 @@ export default function App() {
       reportDbError(err, 'Unable to undo last check-in.');
     }
   }, [reportDbError]);
+
+  const handleDismissUndo = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    checkInCoordinatorRef.current.clearUndo();
+    setUndoState(null);
+  }, []);
 
   const handleSelectMoodToday = useCallback(
     async (emoji: string) => {
@@ -1026,6 +1110,32 @@ export default function App() {
     void handleUndoLastCheckIn();
   }, [handleUndoLastCheckIn]);
 
+  const handleStepCheckInProp = useCallback(
+    (t: Tracker, delta: number) => {
+      void handleStepCheckIn(t, delta);
+    },
+    [handleStepCheckIn]
+  );
+
+  const handleBatchCompleteDueProp = useCallback(
+    (dueTrackers: Tracker[]) => {
+      void handleBatchCompleteDue(dueTrackers);
+    },
+    [handleBatchCompleteDue]
+  );
+
+  const handleOpenAnalytics = useCallback(
+    (subTab: 'overview' | 'heatmap' | 'insights' = 'overview') => {
+      setAnalyticsSubTab(subTab);
+      setActiveTab('analytics');
+    },
+    []
+  );
+
+  const handleOpenHomeTab = useCallback(() => {
+    setActiveTab('home');
+  }, []);
+
   const handleDismissFeedback = useCallback(() => setCheckInFeedback(null), []);
 
   const handleDeleteHistoryEntry = useCallback(
@@ -1054,6 +1164,7 @@ export default function App() {
         ? {
             trackerTitle: undoState.trackerTitle,
             dateString: undoState.dateString,
+            label: undoState.label,
           }
         : null,
     [undoState]
@@ -1178,6 +1289,8 @@ export default function App() {
             onSelectTracker={handleSelectTracker}
             onReorderTracker={handleReorderTrackerProp}
             onQuickCheckIn={handleQuickCheckInProp}
+            onStepCheckIn={handleStepCheckInProp}
+            onBatchCompleteDue={handleBatchCompleteDueProp}
             onOpenDayDetail={handleOpenDayDetail}
             onOpenHabitEditor={handleOpenHabitEditor}
             onOpenArchived={handleOpenArchivedModal}
@@ -1190,8 +1303,10 @@ export default function App() {
             onSelectMoodToday={handleSelectMoodTodayProp}
             undoBanner={undoBannerProp}
             onUndoLastCheckIn={handleUndoLastCheckInProp}
+            onDismissUndo={handleDismissUndo}
             checkInFeedback={checkInFeedback}
             onDismissFeedback={handleDismissFeedback}
+            onOpenAnalytics={handleOpenAnalytics}
           />
         )}
 
@@ -1203,6 +1318,10 @@ export default function App() {
               prefs={prefs}
               selectedTrackerId={selectedTracker?.id ?? ''}
               onSelectTracker={handleSelectTracker}
+              subTab={analyticsSubTab}
+              onChangeSubTab={setAnalyticsSubTab}
+              onNewHabit={handleOpenNewHabit}
+              onOpenHome={handleOpenHomeTab}
             />
           </Suspense>
         )}

@@ -9,6 +9,7 @@ import {
 import { useTheme } from '../../theme/ThemeProvider';
 import { contrastOn, rgba } from '../../theme/contrast';
 import {
+  addDays,
   applyPauseUpdate,
   getEffectiveTodayDate,
   WEEKDAY_ORDER,
@@ -20,6 +21,7 @@ import {
 } from '../../utils/celebrations';
 import { isValidReminderTime } from '../../utils/reminders';
 import { useDialogFocus } from '../../utils/a11y';
+import { QUICK_HABIT_PRESETS } from '../../utils/onboarding';
 import { MotionBackdrop, MotionFormDialogPanel } from '../MotionPrimitives';
 
 interface HabitEditorModalProps {
@@ -163,7 +165,11 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || isSaving) return;
+    if (isSaving) return;
+    if (!title.trim()) {
+      setSaveError('Please enter a habit name before saving.');
+      return;
+    }
     setSaveError(null);
     setIsSaving(true);
     const pausePatch = applyPauseUpdate(
@@ -241,9 +247,42 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {isNew && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+                Quick Templates (optional)
+              </p>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {QUICK_HABIT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setTitle(preset.title);
+                      setIcon(preset.icon);
+                      setType(preset.type);
+                      setFrequencyType(preset.frequencyType);
+                      setTargetDays(preset.targetDays);
+                      setTargetCount(preset.targetCount);
+                      setWeeklyTarget(preset.weeklyTarget);
+                      setTimeOfDay(preset.timeOfDay);
+                      setDefaultFocusMinutes(preset.defaultFocusMinutes);
+                      setSaveError(null);
+                    }}
+                    className="theme-chip inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold glass-subtle whitespace-nowrap"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    <span>{preset.icon}</span>
+                    <span>{preset.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Title & Icon */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
+            <label htmlFor="habit-title-input" className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
               Habit Name & Emoji
             </label>
             <div className="flex gap-2.5">
@@ -257,10 +296,15 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 style={{ color: theme.textPrimary }}
               />
               <input
+                id="habit-title-input"
                 type="text"
                 required
+                autoFocus={isNew}
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (saveError) setSaveError(null);
+                }}
                 placeholder="e.g. Morning Walk, Read 20 pages..."
                 className="theme-input h-11 flex-1 rounded-2xl px-4 text-sm font-medium"
                 style={{ color: theme.textPrimary }}
@@ -510,19 +554,38 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
                 <label className="block text-xs font-semibold" style={{ color: theme.textSecondary }}>
                   Pause Habit Until (optional)
                 </label>
-                {pausedUntilDate && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setPausedUntilDate('')}
-                    className="text-[11px] font-semibold underline"
-                    style={{ color: theme.primary }}
+                    onClick={() => setPausedUntilDate(addDays(effectiveToday, 3))}
+                    className="text-[11px] font-semibold opacity-80 hover:opacity-100"
+                    style={{ color: theme.textSecondary }}
                   >
-                    Resume
+                    +3d
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setPausedUntilDate(addDays(effectiveToday, 7))}
+                    className="text-[11px] font-semibold opacity-80 hover:opacity-100"
+                    style={{ color: theme.textSecondary }}
+                  >
+                    +1w
+                  </button>
+                  {pausedUntilDate && (
+                    <button
+                      type="button"
+                      onClick={() => setPausedUntilDate('')}
+                      className="text-[11px] font-semibold underline"
+                      style={{ color: theme.primary }}
+                    >
+                      Resume
+                    </button>
+                  )}
+                </div>
               </div>
               <input
                 type="date"
+                min={effectiveToday}
                 value={pausedUntilDate}
                 onChange={(e) => setPausedUntilDate(e.target.value)}
                 className="theme-input h-10 w-full rounded-xl px-3 text-xs font-medium"
@@ -666,25 +729,38 @@ export const HabitEditorModal: React.FC<HabitEditorModalProps> = ({
         </div>
 
         <div
-          className="flex items-center justify-end gap-2.5 border-t px-5 py-4"
+          className="flex flex-wrap items-center justify-between gap-2.5 border-t px-5 py-4"
           style={{ borderColor: rgba(theme.border, 0.16) }}
         >
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={onClose}
-            className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
-            style={{ color: theme.textPrimary }}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
-          >
-            {isSaving ? 'Saving...' : isNew ? 'Create Habit' : 'Save Changes'}
-          </button>
+          <p className="text-[11px] font-medium" style={{ color: theme.textSecondary }}>
+            {frequencyType === 'daily'
+              ? 'Every day'
+              : frequencyType === 'weekdays'
+              ? 'Mon–Fri'
+              : frequencyType === 'weekly_quota'
+              ? `${weeklyTarget} day${weeklyTarget === 1 ? '' : 's'}/wk`
+              : targetDays.join(', ')}{' '}
+            · {type === 'bad' ? 'Avoidance' : `${targetCount}× target`} ·{' '}
+            <span className="capitalize">{timeOfDay}</span>
+          </p>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={onClose}
+              className="min-h-[42px] rounded-2xl px-4 py-2 text-xs font-semibold glass-subtle disabled:opacity-50"
+              style={{ color: theme.textPrimary }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="theme-cta min-h-[42px] rounded-2xl px-5 py-2 text-xs font-bold disabled:opacity-50"
+            >
+              {isSaving ? 'Saving...' : isNew ? 'Create Habit' : 'Save Changes'}
+            </button>
+          </div>
         </div>
       </MotionFormDialogPanel>
     </MotionBackdrop>

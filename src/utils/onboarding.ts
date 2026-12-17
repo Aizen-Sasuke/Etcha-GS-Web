@@ -54,6 +54,82 @@ export const STARTER_HABIT_TEMPLATES: StarterHabitTemplate[] = [
   },
 ];
 
+export interface HabitQuickPreset {
+  id: string;
+  title: string;
+  icon: string;
+  type: Tracker['type'];
+  frequencyType: Tracker['frequencyType'];
+  targetDays: string[];
+  targetCount: number;
+  weeklyTarget: number;
+  timeOfDay: Tracker['timeOfDay'];
+  defaultFocusMinutes: number;
+}
+
+export const QUICK_HABIT_PRESETS: HabitQuickPreset[] = [
+  {
+    id: 'preset_walk',
+    title: 'Morning Walk',
+    icon: '🌱',
+    type: 'good',
+    frequencyType: 'daily',
+    targetDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+    targetCount: 1,
+    weeklyTarget: 7,
+    timeOfDay: 'morning',
+    defaultFocusMinutes: 25,
+  },
+  {
+    id: 'preset_water',
+    title: 'Drink Water',
+    icon: '💧',
+    type: 'misc',
+    frequencyType: 'daily',
+    targetDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+    targetCount: 8,
+    weeklyTarget: 7,
+    timeOfDay: 'anytime',
+    defaultFocusMinutes: 15,
+  },
+  {
+    id: 'preset_read',
+    title: 'Evening Reading',
+    icon: '📚',
+    type: 'good',
+    frequencyType: 'daily',
+    targetDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+    targetCount: 1,
+    weeklyTarget: 7,
+    timeOfDay: 'evening',
+    defaultFocusMinutes: 30,
+  },
+  {
+    id: 'preset_workout',
+    title: 'Workout',
+    icon: '🏋️‍♂️',
+    type: 'good',
+    frequencyType: 'weekly_quota',
+    targetDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+    targetCount: 1,
+    weeklyTarget: 3,
+    timeOfDay: 'afternoon',
+    defaultFocusMinutes: 45,
+  },
+  {
+    id: 'preset_avoid',
+    title: 'No Late Scrolling',
+    icon: '🎯',
+    type: 'bad',
+    frequencyType: 'daily',
+    targetDays: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+    targetCount: 1,
+    weeklyTarget: 7,
+    timeOfDay: 'evening',
+    defaultFocusMinutes: 20,
+  },
+];
+
 export function filterSafeStarterInsertions(
   allStarters: Tracker[],
   selectedIds: string[],

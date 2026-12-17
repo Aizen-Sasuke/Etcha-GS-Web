@@ -3,15 +3,19 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
   Award,
+  BarChart3,
   BookOpen,
   Calendar as CalendarIcon,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
   Flame,
+  Minus,
   MoreHorizontal,
   Pause,
   Plane,
   Plus,
+  SlidersHorizontal,
   Snowflake,
   Sparkles,
   Timer,
@@ -69,6 +73,8 @@ interface HomeViewProps {
   onSelectTracker: (id: string) => void;
   onReorderTracker: (id: string, dir: -1 | 1) => void;
   onQuickCheckIn: (tracker: Tracker, moodOverride?: string | null) => void;
+  onStepCheckIn?: (tracker: Tracker, delta: number) => void;
+  onBatchCompleteDue?: (dueTrackers: Tracker[]) => void;
   onOpenDayDetail: (tracker: Tracker, dateString: string) => void;
   onOpenHabitEditor: (tracker?: Tracker | null) => void;
   onOpenArchived: () => void;
@@ -79,10 +85,12 @@ interface HomeViewProps {
   onClearDemo: () => void;
   onDismissDemoBanner: () => void;
   onSelectMoodToday: (emoji: string) => void;
-  undoBanner: { trackerTitle: string; dateString: string } | null;
+  undoBanner: { trackerTitle: string; dateString: string; label?: string } | null;
   onUndoLastCheckIn: () => void;
+  onDismissUndo?: () => void;
   checkInFeedback?: CheckInFeedbackBanner | null;
   onDismissFeedback?: () => void;
+  onOpenAnalytics?: (subTab?: 'overview' | 'heatmap' | 'insights') => void;
 }
 
 const TIME_FILTERS: { id: 'all' | TimeOfDay; label: string }[] = [
@@ -104,6 +112,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onSelectTracker,
   onReorderTracker,
   onQuickCheckIn,
+  onStepCheckIn,
+  onBatchCompleteDue,
   onOpenDayDetail,
   onOpenHabitEditor,
   onOpenArchived,
@@ -116,13 +126,16 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
   onSelectMoodToday,
   undoBanner,
   onUndoLastCheckIn,
+  onDismissUndo,
   checkInFeedback,
   onDismissFeedback,
+  onOpenAnalytics,
 }) => {
   const { theme, accentSafe, onPrimary, refreshRate } = useTheme();
   const prefersReduced = usePrefersReducedMotion();
   const timings = getMotionTimings(refreshRate, prefersReduced);
   const [timeFilter, setTimeFilter] = useState<'all' | TimeOfDay>('all');
+  const [queueFilter, setQueueFilter] = useState<'all' | 'due'>('all');
   const [calendarMode, setCalendarMode] = useState<'month' | 'week'>('month');
   const [monthDirection, setMonthDirection] = useState<-1 | 1>(1);
   const [showMonthPicker, setShowMonthPicker] = useState(false);
@@ -197,12 +210,21 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       return { tracker: t, metrics: m, scheduled, paused, vacation };
     });
     const scheduledItems = list.filter((item) => item.scheduled && !item.paused && !item.vacation);
+    const dueTrackers = scheduledItems
+      .filter((item) => item.tracker.type !== 'bad' && !item.metrics.isCompletedToday)
+      .map((item) => item.tracker);
     const completedCount = scheduledItems.filter((item) =>
       item.tracker.type === 'bad'
         ? item.metrics.todayCount === 0
         : item.metrics.isCompletedToday
     ).length;
-    return { list, completedCount, totalScheduled: scheduledItems.length, metricsMap };
+    return {
+      list,
+      dueTrackers,
+      completedCount,
+      totalScheduled: scheduledItems.length,
+      metricsMap,
+    };
   }, [activeTrackers, entriesByTracker, prefs, todayStr, vacationBounds]);
 
   const currentMetrics = useMemo(() => {
@@ -439,21 +461,34 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.96 }}
             transition={timings.microSpring}
-            className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 glass-elevated"
+            className="flex items-center justify-between gap-2.5 rounded-2xl px-4 py-2.5 glass-elevated"
           >
-            <span className="text-sm font-medium" style={{ color: theme.textPrimary }}>
-              Logged {undoBanner.trackerTitle} for today
+            <span className="min-w-0 truncate text-sm font-medium" style={{ color: theme.textPrimary }}>
+              {undoBanner.label || `Logged ${undoBanner.trackerTitle} for today`}
             </span>
-            <motion.button
-              whileHover={!prefersReduced ? { scale: 1.04 } : undefined}
-              whileTap={!prefersReduced ? { scale: 0.92 } : undefined}
-              onClick={onUndoLastCheckIn}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
-              style={{ backgroundColor: theme.primary, color: onPrimary }}
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              Undo
-            </motion.button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <motion.button
+                whileHover={!prefersReduced ? { scale: 1.04 } : undefined}
+                whileTap={!prefersReduced ? { scale: 0.92 } : undefined}
+                onClick={onUndoLastCheckIn}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-semibold"
+                style={{ backgroundColor: theme.primary, color: onPrimary }}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                Undo
+              </motion.button>
+              {onDismissUndo && (
+                <button
+                  type="button"
+                  onClick={onDismissUndo}
+                  aria-label="Dismiss undo notification"
+                  className="flex h-8 w-8 items-center justify-center rounded-xl glass-subtle"
+                  style={{ color: theme.textSecondary }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -610,20 +645,14 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
           <motion.button
             whileHover={{ scale: 1.04, y: -1 }}
-            whileTap={{ scale: 0.92 }}
-            onClick={() => onQuickCheckIn(current, null)}
-            className="theme-cta flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold whitespace-nowrap shadow-sm"
-            style={
-              current.accentColor
-                ? {
-                    backgroundColor: habitAccent,
-                    backgroundImage: 'none',
-                    color: contrastOn(habitAccent),
-                  }
-                : undefined
-            }
+            whileTap={{ scale: 0.93 }}
+            onClick={() => onOpenHabitEditor(current)}
+            aria-label={`Edit ${current.title}`}
+            className="flex min-h-[42px] items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold whitespace-nowrap glass-elevated"
+            style={{ color: theme.textPrimary }}
           >
-            <span>+1 Check-In</span>
+            <SlidersHorizontal className="h-4 w-4" style={{ color: habitAccentSafe }} />
+            <span>Edit</span>
           </motion.button>
         </div>
       </header>
@@ -745,15 +774,15 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                   </button>
 
                   {selected && (
-                    <div className="flex items-center pr-1.5 gap-0.5">
+                    <div className="flex items-center pr-1 gap-0.5">
                       {idx > 0 && (
                         <button
                           onClick={() => onReorderTracker(t.id, -1)}
                           aria-label={`Move ${t.title} left`}
                           title="Move left"
-                          className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                          className="flex h-8 w-8 items-center justify-center rounded-xl opacity-85 hover:opacity-100"
                         >
-                          <ChevronLeft className="h-3.5 w-3.5" />
+                          <ChevronLeft className="h-4 w-4" />
                         </button>
                       )}
                       {idx < filteredTrackers.length - 1 && (
@@ -761,18 +790,18 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                           onClick={() => onReorderTracker(t.id, 1)}
                           aria-label={`Move ${t.title} right`}
                           title="Move right"
-                          className="flex h-6 w-6 items-center justify-center rounded-lg opacity-80 hover:opacity-100"
+                          className="flex h-8 w-8 items-center justify-center rounded-xl opacity-85 hover:opacity-100"
                         >
-                          <ChevronRight className="h-3.5 w-3.5" />
+                          <ChevronRight className="h-4 w-4" />
                         </button>
                       )}
                       <button
                         onClick={() => onOpenHabitEditor(t)}
                         aria-label={`Settings for ${t.title}`}
                         title="Habit settings"
-                        className="flex h-6 w-6 items-center justify-center rounded-lg opacity-85 hover:opacity-100"
+                        className="flex h-8 w-8 items-center justify-center rounded-xl opacity-90 hover:opacity-100"
                       >
-                        <MoreHorizontal className="h-3.5 w-3.5" />
+                        <MoreHorizontal className="h-4 w-4" />
                       </button>
                     </div>
                   )}
@@ -945,31 +974,50 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
             {/* Primary Actions Row */}
             <div className="grid grid-cols-2 gap-2.5">
-              <motion.button
-                whileHover={{ scale: 1.02, y: -1 }}
-                whileTap={{ scale: 0.96 }}
-                onClick={() => onQuickCheckIn(current, null)}
-                className="theme-cta col-span-2 flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm"
-                style={
-                  current.accentColor
-                    ? {
-                        backgroundColor: habitAccent,
-                        backgroundImage: 'none',
-                        color: contrastOn(habitAccent),
-                      }
-                    : undefined
-                }
-              >
-                <span>
-                  {current.type === 'bad'
-                    ? 'Log Relapse'
-                    : isTargetReached
-                    ? `Done (${currentMetrics.todayCount}/${current.targetCount})`
-                    : current.targetCount > 1
-                    ? `Check In (${currentMetrics.todayCount}/${current.targetCount})`
-                    : 'Check In Today'}
-                </span>
-              </motion.button>
+              <div className="col-span-2 flex items-center gap-2">
+                {currentMetrics.todayCount > 0 && onStepCheckIn && (
+                  <motion.button
+                    type="button"
+                    whileHover={!prefersReduced ? { scale: 1.04 } : undefined}
+                    whileTap={!prefersReduced ? { scale: 0.92 } : undefined}
+                    onClick={() => onStepCheckIn(current, -1)}
+                    aria-label={`Decrease today count for ${current.title}`}
+                    title="Decrease today count by 1"
+                    className="flex min-h-[46px] min-w-[52px] shrink-0 items-center justify-center rounded-2xl px-3 text-sm font-bold glass-subtle"
+                    style={{ color: theme.textPrimary }}
+                  >
+                    <Minus className="h-4 w-4" />
+                  </motion.button>
+                )}
+
+                <motion.button
+                  whileHover={{ scale: 1.015, y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => onQuickCheckIn(current, null)}
+                  className="theme-cta flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold whitespace-nowrap shadow-sm"
+                  style={
+                    current.accentColor
+                      ? {
+                          backgroundColor: habitAccent,
+                          backgroundImage: 'none',
+                          color: contrastOn(habitAccent),
+                        }
+                      : undefined
+                  }
+                >
+                  <span>
+                    {current.type === 'bad'
+                      ? currentMetrics.todayCount > 0
+                        ? `Relapsed (${currentMetrics.todayCount}×) · +1`
+                        : 'Log Relapse'
+                      : isTargetReached
+                      ? `Done (${currentMetrics.todayCount}/${current.targetCount}) · +1`
+                      : current.targetCount > 1
+                      ? `Check In (${currentMetrics.todayCount}/${current.targetCount})`
+                      : 'Check In Today'}
+                  </span>
+                </motion.button>
+              </div>
 
               <motion.button
                 whileHover={{ scale: 1.02, y: -1 }}
@@ -992,144 +1040,275 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <Timer className="h-4 w-4 shrink-0" style={{ color: accentSafe }} />
                 <span>Start Focus</span>
               </motion.button>
+
+              {onOpenAnalytics && (
+                <div className="col-span-2 flex items-center justify-between gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAnalytics('overview')}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-85"
+                    style={{ color: habitAccentSafe }}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    <span>Streaks & Heatmap</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAnalytics('insights')}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-85"
+                    style={{ color: accentSafe }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Insights →</span>
+                  </button>
+                </div>
+              )}
             </div>
           </section>
 
           {/* UnifiedTodayDashboardCard: Today's Routine Queue */}
           <section className="rounded-3xl p-4 glass-card space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold" style={{ color: theme.textPrimary }}>
                   Today&apos;s Routine Queue
                 </h2>
                 <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
-                  {routineQueue.completedCount}/{routineQueue.totalScheduled} completed today
+                  {routineQueue.completedCount}/{routineQueue.totalScheduled} completed today (
+                  {routineQueue.totalScheduled > 0
+                    ? `${Math.round(
+                        (routineQueue.completedCount / routineQueue.totalScheduled) * 100
+                      )}%`
+                    : '100%'}
+                  )
                 </p>
               </div>
-              <span
-                className="text-xs font-semibold tabular-nums"
-                style={{ color: accentSafe }}
-              >
-                {routineQueue.totalScheduled > 0
-                  ? `${Math.round(
-                      (routineQueue.completedCount / routineQueue.totalScheduled) * 100
-                    )}%`
-                  : '100%'}
-              </span>
-            </div>
 
-            <div className="divide-y" style={{ borderColor: rgba(theme.border, 0.12) }}>
-              {routineQueue.list.map(({ tracker, metrics, scheduled, paused, vacation }, idx) => {
-                const tAccent = tracker.accentColor || theme.primary;
-                const isDone =
-                  tracker.type === 'bad'
-                    ? metrics.todayCount === 0
-                    : metrics.isCompletedToday;
+              <div className="flex flex-wrap items-center gap-1.5">
+                {routineQueue.dueTrackers.length >= 2 && onBatchCompleteDue && (
+                  <motion.button
+                    type="button"
+                    whileHover={!prefersReduced ? { scale: 1.03 } : undefined}
+                    whileTap={!prefersReduced ? { scale: 0.94 } : undefined}
+                    onClick={() => onBatchCompleteDue(routineQueue.dueTrackers)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold"
+                    style={{
+                      backgroundColor: rgba(theme.primary, 0.16),
+                      color: accentSafe,
+                    }}
+                    title="Complete all remaining scheduled habits for today"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    <span>Complete Due ({routineQueue.dueTrackers.length})</span>
+                  </motion.button>
+                )}
 
-                return (
-                  <motion.div
-                    key={tracker.id}
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: Math.min(idx * 0.03, 0.24) }}
-                    className="flex min-h-[56px] items-center justify-between gap-3 py-2.5"
-                    style={{ borderColor: rgba(theme.border, 0.1) }}
+                {routineQueue.list.length > 1 && (
+                  <div
+                    className="flex items-center gap-0.5 rounded-xl p-0.5 glass-subtle"
+                    role="group"
+                    aria-label="Filter routine queue"
                   >
                     <button
-                      onClick={() => onOpenDayDetail(tracker, todayStr)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
-                        style={{
-                          backgroundColor: rgba(tAccent, isDone ? 0.18 : 0.08),
-                        }}
-                      >
-                        {tracker.icon}
-                      </span>
-                      <div className="min-w-0">
-                        <p
-                          className="truncate text-sm font-semibold"
-                          style={{ color: theme.textPrimary }}
-                        >
-                          {tracker.title}
-                        </p>
-                        <div
-                          className="flex items-center gap-1.5 text-xs tabular-nums"
-                          style={{ color: theme.textSecondary }}
-                        >
-                          {tracker.frequencyType === 'weekly_quota' ? (
-                            <span>
-                              {metrics.weeklyProgress}/{metrics.weeklyTarget} this wk
-                            </span>
-                          ) : tracker.type === 'bad' ? (
-                            metrics.todayCount > 0 ? (
-                              <span className="font-semibold text-red-700 dark:text-red-400">
-                                {metrics.todayCount} relapse{metrics.todayCount === 1 ? '' : 's'} today
-                              </span>
-                            ) : (
-                              <span>{metrics.cleanDays}d clean</span>
-                            )
-                          ) : (
-                            <span>{metrics.currentStreak}d streak</span>
-                          )}
-                          {(paused || vacation) && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>{vacation ? 'Vacation' : 'Paused'}</span>
-                            </>
-                          )}
-                          {!scheduled && !paused && !vacation && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>Rest day</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-
-                    <motion.button
-                      whileHover={{ scale: 1.07 }}
-                      whileTap={{ scale: 0.88 }}
-                      onClick={() => onQuickCheckIn(tracker, null)}
-                      aria-label={
-                        tracker.type === 'bad'
-                          ? `Log relapse for ${tracker.title}`
-                          : `Check in ${tracker.title}`
-                      }
-                      className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums"
+                      type="button"
+                      aria-pressed={queueFilter === 'all'}
+                      onClick={() => setQueueFilter('all')}
+                      className="min-h-[30px] rounded-lg px-2 py-0.5 text-[11px] font-semibold"
                       style={{
-                        backgroundColor:
-                          tracker.type === 'bad' && metrics.todayCount > 0
-                            ? rgba('#DC2626', 0.16)
-                            : tracker.type !== 'bad' && isDone
-                            ? tAccent
-                            : rgba(theme.border, theme.isDark ? 0.16 : 0.08),
-                        color:
-                          tracker.type === 'bad' && metrics.todayCount > 0
-                            ? theme.isDark
-                              ? '#F87171'
-                              : '#B91C1C'
-                            : tracker.type !== 'bad' && isDone
-                            ? contrastOn(tAccent)
-                            : theme.textPrimary,
+                        backgroundColor: queueFilter === 'all' ? theme.primary : 'transparent',
+                        color: queueFilter === 'all' ? onPrimary : theme.textSecondary,
                       }}
                     >
-                      {tracker.type === 'bad'
-                        ? metrics.todayCount > 0
-                          ? `${metrics.todayCount}×`
-                          : 'Clean'
-                        : tracker.targetCount > 1
-                        ? `${metrics.todayCount}/${tracker.targetCount}`
-                        : isDone
-                        ? '✓'
-                        : '+1'}
-                    </motion.button>
-                  </motion.div>
-                );
-              })}
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={queueFilter === 'due'}
+                      onClick={() => setQueueFilter('due')}
+                      className="min-h-[30px] rounded-lg px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+                      style={{
+                        backgroundColor: queueFilter === 'due' ? theme.primary : 'transparent',
+                        color: queueFilter === 'due' ? onPrimary : theme.textSecondary,
+                      }}
+                    >
+                      Due ({routineQueue.dueTrackers.length})
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
+
+            {(() => {
+              const visibleQueue =
+                queueFilter === 'due'
+                  ? routineQueue.list.filter(
+                      (item) =>
+                        item.scheduled &&
+                        !item.paused &&
+                        !item.vacation &&
+                        item.tracker.type !== 'bad' &&
+                        !item.metrics.isCompletedToday
+                    )
+                  : routineQueue.list;
+
+              if (visibleQueue.length === 0) {
+                return (
+                  <div className="rounded-2xl p-4 text-center glass-subtle space-y-2">
+                    <p className="text-xs font-medium" style={{ color: theme.textPrimary }}>
+                      {queueFilter === 'due'
+                        ? 'All scheduled habits are completed for today!'
+                        : 'No active habits in queue.'}
+                    </p>
+                    {queueFilter === 'due' && (
+                      <button
+                        type="button"
+                        onClick={() => setQueueFilter('all')}
+                        className="rounded-xl px-3 py-1.5 text-xs font-semibold glass-elevated"
+                        style={{ color: accentSafe }}
+                      >
+                        Show All Habits
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div className="divide-y" style={{ borderColor: rgba(theme.border, 0.12) }}>
+                  {visibleQueue.map(({ tracker, metrics, scheduled, paused, vacation }, idx) => {
+                    const tAccent = tracker.accentColor || theme.primary;
+                    const isSelectedRow = tracker.id === current.id;
+                    const isDone =
+                      tracker.type === 'bad'
+                        ? metrics.todayCount === 0
+                        : metrics.isCompletedToday;
+
+                    return (
+                      <motion.div
+                        key={tracker.id}
+                        initial={{ opacity: 0, x: -8 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: Math.min(idx * 0.03, 0.24) }}
+                        className="flex min-h-[56px] items-center justify-between gap-2 rounded-2xl px-2 py-2 transition-colors"
+                        style={{
+                          borderColor: rgba(theme.border, 0.1),
+                          backgroundColor: isSelectedRow
+                            ? rgba(tAccent, theme.isDark ? 0.14 : 0.08)
+                            : 'transparent',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectTracker(tracker.id)}
+                          aria-pressed={isSelectedRow}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <span
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg"
+                            style={{
+                              backgroundColor: rgba(tAccent, isDone ? 0.18 : 0.08),
+                            }}
+                          >
+                            {tracker.icon}
+                          </span>
+                          <div className="min-w-0">
+                            <p
+                              className="truncate text-sm font-semibold"
+                              style={{ color: theme.textPrimary }}
+                            >
+                              {tracker.title}
+                            </p>
+                            <div
+                              className="flex items-center gap-1.5 text-xs tabular-nums"
+                              style={{ color: theme.textSecondary }}
+                            >
+                              {tracker.frequencyType === 'weekly_quota' ? (
+                                <span>
+                                  {metrics.weeklyProgress}/{metrics.weeklyTarget} this wk
+                                </span>
+                              ) : tracker.type === 'bad' ? (
+                                metrics.todayCount > 0 ? (
+                                  <span className="font-semibold text-red-700 dark:text-red-400">
+                                    {metrics.todayCount} relapse{metrics.todayCount === 1 ? '' : 's'} today
+                                  </span>
+                                ) : (
+                                  <span>{metrics.cleanDays}d clean</span>
+                                )
+                              ) : (
+                                <span>{metrics.currentStreak}d streak</span>
+                              )}
+                              {(paused || vacation) && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{vacation ? 'Vacation' : 'Paused'}</span>
+                                </>
+                              )}
+                              {!scheduled && !paused && !vacation && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>Rest day</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenDayDetail(tracker, todayStr)}
+                            aria-label={`Log count or notes for ${tracker.title}`}
+                            title="Count, mood & notes"
+                            className="flex h-9 w-9 items-center justify-center rounded-xl glass-subtle"
+                            style={{ color: theme.textSecondary }}
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                          </button>
+
+                          <motion.button
+                            whileHover={{ scale: 1.07 }}
+                            whileTap={{ scale: 0.88 }}
+                            onClick={() => onQuickCheckIn(tracker, null)}
+                            aria-label={
+                              tracker.type === 'bad'
+                                ? `Log relapse for ${tracker.title}`
+                                : `Check in ${tracker.title}`
+                            }
+                            className="flex min-h-[38px] min-w-[54px] shrink-0 items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold tabular-nums"
+                            style={{
+                              backgroundColor:
+                                tracker.type === 'bad' && metrics.todayCount > 0
+                                  ? rgba('#DC2626', 0.16)
+                                  : tracker.type !== 'bad' && isDone
+                                  ? tAccent
+                                  : rgba(theme.border, theme.isDark ? 0.16 : 0.08),
+                              color:
+                                tracker.type === 'bad' && metrics.todayCount > 0
+                                  ? theme.isDark
+                                    ? '#F87171'
+                                    : '#B91C1C'
+                                  : tracker.type !== 'bad' && isDone
+                                  ? contrastOn(tAccent)
+                                  : theme.textPrimary,
+                            }}
+                          >
+                            {tracker.type === 'bad'
+                              ? metrics.todayCount > 0
+                                ? `${metrics.todayCount}×`
+                                : 'Clean'
+                              : tracker.targetCount > 1
+                              ? `${metrics.todayCount}/${tracker.targetCount}`
+                              : isDone
+                              ? '✓'
+                              : '+1'}
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </section>
         </div>
 
@@ -1179,13 +1358,35 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span
                   className="text-xs font-medium tabular-nums"
                   style={{ color: theme.textSecondary }}
                 >
                   {calendarDays.monthCount} logged
                 </span>
+                {calendarMode === 'month' &&
+                  (viewYear !== todayDateObj.getFullYear() ||
+                    viewMonth !== todayDateObj.getMonth()) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonthDirection(
+                          viewYear > todayDateObj.getFullYear() ||
+                            (viewYear === todayDateObj.getFullYear() &&
+                              viewMonth > todayDateObj.getMonth())
+                            ? -1
+                            : 1
+                        );
+                        setViewYear(todayDateObj.getFullYear());
+                        setViewMonth(todayDateObj.getMonth());
+                      }}
+                      className="inline-flex min-h-[36px] items-center rounded-xl px-3 py-1.5 text-xs font-semibold glass-subtle"
+                      style={{ color: accentSafe }}
+                    >
+                      Today
+                    </button>
+                  )}
                 <motion.button
                   whileHover={!prefersReduced ? { scale: 1.03 } : undefined}
                   whileTap={!prefersReduced ? { scale: 0.94 } : undefined}

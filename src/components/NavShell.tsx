@@ -334,9 +334,28 @@ export const NavShell: React.FC<NavShellProps> = React.memo(({
         </AnimatePresence>
       </main>
 
-      {/* Mobile Floating Primary + FAB & Liquid Glass Bottom Dock (< 768px) */}
+      {/* Mobile Floating Primary + Quick Actions & Liquid Glass Bottom Dock (< 768px) */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center px-4 pb-[max(10px,env(safe-area-inset-bottom))] md:hidden">
         <div className="mb-2 flex w-full max-w-md items-center justify-end gap-2">
+          {(syncNeedsAttention || (syncStatus && syncStatus.pendingCount > 0)) && (
+            <motion.button
+              whileTap={prefersReduced ? undefined : { scale: 0.94 }}
+              onClick={onOpenSync}
+              aria-label={syncLabel}
+              className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg glass-dock"
+              style={{
+                color: syncNeedsAttention
+                  ? theme.isDark
+                    ? '#F87171'
+                    : '#B91C1C'
+                  : theme.textPrimary,
+              }}
+            >
+              <Cloud className="h-3.5 w-3.5 shrink-0" />
+              <span>{syncStatus?.state === 'offline_queued' ? `Queued (${syncStatus.pendingCount})` : 'Sync'}</span>
+            </motion.button>
+          )}
+
           {!isInstalled && (isInstallable || isIOS) && (
             <motion.button
               whileTap={prefersReduced ? undefined : { scale: 0.94 }}
@@ -348,6 +367,18 @@ export const NavShell: React.FC<NavShellProps> = React.memo(({
               <span>Install</span>
             </motion.button>
           )}
+
+          <motion.button
+            whileTap={prefersReduced ? undefined : { scale: 0.94 }}
+            onClick={onOpenFocusTimer}
+            aria-label={focusActive ? 'Focus Timer Running' : 'Open Focus Timer'}
+            className="pointer-events-auto flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg glass-dock"
+            style={{ color: focusActive ? accentSafe : theme.textPrimary }}
+          >
+            <Timer className="h-3.5 w-3.5 shrink-0" />
+            <span>{focusActive ? 'Focusing' : 'Focus'}</span>
+          </motion.button>
+
           <motion.button
             whileHover={prefersReduced ? undefined : { scale: 1.06 }}
             whileTap={prefersReduced ? undefined : { scale: 0.9 }}

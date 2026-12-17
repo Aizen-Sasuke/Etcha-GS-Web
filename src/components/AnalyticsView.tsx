@@ -1,6 +1,6 @@
 import React, { Suspense, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Award, Flame, Sparkles, TrendingUp } from 'lucide-react';
+import { ArrowLeft, Award, Flame, Plus, Sparkles, TrendingUp } from 'lucide-react';
 import { HabitEntry, PreferencesMap, Tracker } from '../types/etcha';
 import { useTheme } from '../theme/ThemeProvider';
 import { accentOnSurface, contrastOn, rgba } from '../theme/contrast';
@@ -32,6 +32,10 @@ interface AnalyticsViewProps {
   prefs: PreferencesMap;
   selectedTrackerId: string;
   onSelectTracker: (id: string) => void;
+  subTab?: 'overview' | 'heatmap' | 'insights';
+  onChangeSubTab?: (tab: 'overview' | 'heatmap' | 'insights') => void;
+  onNewHabit?: () => void;
+  onOpenHome?: () => void;
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
@@ -40,11 +44,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   prefs,
   selectedTrackerId,
   onSelectTracker,
+  subTab: controlledSubTab,
+  onChangeSubTab,
+  onNewHabit,
+  onOpenHome,
 }) => {
   const { theme, refreshRate } = useTheme();
   const prefersReduced = usePrefersReducedMotion();
   const timings = getMotionTimings(refreshRate, prefersReduced);
-  const [subTab, setSubTab] = useState<'overview' | 'heatmap' | 'insights'>('overview');
+  const [internalSubTab, setInternalSubTab] = useState<'overview' | 'heatmap' | 'insights'>('overview');
+  const subTab = controlledSubTab ?? internalSubTab;
+  const setSubTab = (next: 'overview' | 'heatmap' | 'insights') => {
+    setInternalSubTab(next);
+    onChangeSubTab?.(next);
+  };
   const [rangeMode, setRangeMode] = useState<'all' | 'year'>('year');
   const [selectedHeatDay, setSelectedHeatDay] = useState<{
     date: string;
@@ -224,10 +237,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
 
   if (!current || !metrics) {
     return (
-      <div className="mx-auto max-w-3xl rounded-3xl p-8 text-center glass-card">
-        <p className="text-sm" style={{ color: theme.textSecondary }}>
-          Add a habit to inspect streaks and analytics.
-        </p>
+      <div className="mx-auto max-w-3xl rounded-3xl p-8 text-center glass-card space-y-4">
+        <div className="space-y-1.5">
+          <p className="text-base font-bold" style={{ color: theme.textPrimary }}>
+            No Habits to Analyze Yet
+          </p>
+          <p className="text-xs" style={{ color: theme.textSecondary }}>
+            Add your first habit and start checking in to inspect streaks, year heatmaps, and behavioral insights.
+          </p>
+        </div>
+        {onNewHabit && (
+          <button
+            type="button"
+            onClick={onNewHabit}
+            className="theme-cta inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Create First Habit</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -245,10 +273,23 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Header + Habit Selector */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight" style={{ color: theme.textPrimary }}>
-            Analytics & Streaks
-          </h1>
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight" style={{ color: theme.textPrimary }}>
+              Analytics & Streaks
+            </h1>
+            {onOpenHome && (
+              <button
+                type="button"
+                onClick={onOpenHome}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold glass-subtle"
+                style={{ color: habitAccentSafe }}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Today & Calendar</span>
+              </button>
+            )}
+          </div>
           <p className="text-xs" style={{ color: theme.textSecondary }}>
             Long-term consistency, milestones, and behavioral correlations
           </p>

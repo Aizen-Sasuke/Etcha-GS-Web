@@ -117,40 +117,75 @@ export const DayDetailSheet: React.FC<DayDetailSheetProps> = ({
         </div>
 
         {/* Counter */}
-        <div className="flex items-center justify-between rounded-2xl p-4 glass-subtle">
-          <div>
-            <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
-              {tracker.type === 'bad' ? 'Relapse Count' : 'Completion Count'}
-            </p>
-            <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
-              Target: {tracker.targetCount}×
-            </p>
+        <div className="rounded-2xl p-4 glass-subtle space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold" style={{ color: theme.textSecondary }}>
+                {tracker.type === 'bad' ? 'Relapse Count' : 'Completion Count'}
+              </p>
+              <p className="text-xs tabular-nums" style={{ color: theme.textSecondary }}>
+                Target: {tracker.targetCount}×
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setCount((c) => Math.max(0, c - 1))}
+                aria-label="Decrement count"
+                className="flex h-11 w-11 items-center justify-center rounded-xl glass-elevated"
+                style={{ color: theme.textPrimary }}
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <span
+                className="min-w-[40px] text-center text-2xl font-bold tabular-nums"
+                style={{ color: theme.textPrimary }}
+              >
+                {count}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCount((c) => c + 1)}
+                aria-label="Increment count"
+                className="flex h-11 w-11 items-center justify-center rounded-xl"
+                style={{ backgroundColor: tAccent, color: contrastOn(tAccent) }}
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setCount((c) => Math.max(0, c - 1))}
-              aria-label="Decrement count"
-              className="flex h-11 w-11 items-center justify-center rounded-xl glass-elevated"
-              style={{ color: theme.textPrimary }}
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <span
-              className="min-w-[40px] text-center text-2xl font-bold tabular-nums"
-              style={{ color: theme.textPrimary }}
-            >
-              {count}
-            </span>
-            <button
-              onClick={() => setCount((c) => c + 1)}
-              aria-label="Increment count"
-              className="flex h-11 w-11 items-center justify-center rounded-xl"
-              style={{ backgroundColor: tAccent, color: contrastOn(tAccent) }}
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
+          {((tracker.type !== 'bad' && tracker.targetCount > 1 && count < tracker.targetCount) ||
+            count > 0) && (
+            <div className="flex items-center justify-end gap-2">
+              {count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCount(0)}
+                  className="min-h-[30px] rounded-xl px-2.5 py-1 text-[11px] font-semibold glass-elevated"
+                  style={{ color: theme.textSecondary }}
+                >
+                  Clear (0)
+                </button>
+              )}
+              {tracker.type !== 'bad' &&
+                tracker.targetCount > 1 &&
+                count < tracker.targetCount && (
+                  <button
+                    type="button"
+                    onClick={() => setCount(tracker.targetCount)}
+                    className="min-h-[30px] rounded-xl px-3 py-1 text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: rgba(tAccent, 0.16),
+                      color: accentSafe,
+                    }}
+                  >
+                    Set Target ({tracker.targetCount}×)
+                  </button>
+                )}
+            </div>
+          )}
         </div>
 
         {/* Streak Freeze Option */}
