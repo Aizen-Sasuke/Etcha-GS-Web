@@ -1494,8 +1494,13 @@ export function createCheckInUndoCoordinator() {
     getUndo(): UndoMutationRecord | null {
       return currentUndo;
     },
-    clearUndo(): void {
+    clearUndo(expectedToken?: number): boolean {
+      if (!currentUndo) return false;
+      if (expectedToken !== undefined && currentUndo.token !== expectedToken) {
+        return false;
+      }
       currentUndo = null;
+      return true;
     },
     invalidateForEntry(trackerId: string, dateString?: string): void {
       if (!currentUndo) return;
@@ -1604,7 +1609,7 @@ export function createCheckInUndoCoordinator() {
         return {
           completedCount: result.completedCount,
           entries: result.entries,
-          undoRecord: currentUndo,
+          undoRecord: result.completedCount > 0 ? currentUndo : null,
         };
       } finally {
         inFlightCheckIns--;

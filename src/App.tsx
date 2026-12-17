@@ -80,6 +80,7 @@ import {
 import { BurstIntensity, evaluateCheckInFeedback } from './utils/motion';
 import { usePrefersReducedMotion } from './hooks/usePrefersReducedMotion';
 import { lazyWithRetry } from './utils/lazyWithRetry';
+import { createUndoBannerController } from './utils/undoBanner';
 
 const AnalyticsView = lazyWithRetry(() =>
   import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
@@ -181,13 +182,18 @@ export default function App() {
   const [checkInFeedback, setCheckInFeedback] =
     useState<CheckInFeedbackBanner | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() =>
     getDeferredSyncSnapshot()
   );
-  const checkInCoordinatorRef = useRef(createCheckInUndoCoordinator());
+  const [checkInCoordinator] = useState(() => createCheckInUndoCoordinator());
   const [undoState, setUndoState] = useState<UndoMutationRecord | null>(null);
+  const [undoController] = useState(() =>
+    createUndoBannerController({
+      coordinator: checkInCoordinator,
+      onUndoStateChange: setUndoState,
+    })
+  );
 
   // Modals
   const [showThemeStudio, setShowThemeStudio] = useState(false);
@@ -231,21 +237,9 @@ export default function App() {
       if (feedbackTimerRef.current !== null) {
         clearTimeout(feedbackTimerRef.current);
       }
-      if (undoTimerRef.current !== null) {
-        clearTimeout(undoTimerRef.current);
-      }
+      undoController.cancelAutoHide();
     };
-  }, []);
-
-  const scheduleUndoBannerAutoHide = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      clearTimeout(undoTimerRef.current);
-    }
-    undoTimerRef.current = window.setTimeout(() => {
-      setUndoState(null);
-      undoTimerRef.current = null;
-    }, 10000);
-  }, []);
+  }, [undoController]);
 
   const reportDbError = useCallback((err: unknown, fallback: string) => {
     const message = err instanceof Error && err.message ? err.message : fallback;
@@ -459,8 +453,7 @@ export default function App() {
       notes: string | null
     ) => {
       try {
-        checkInCoordinatorRef.current.invalidateForEntry(trackerId, dateString);
-        setUndoState(checkInCoordinatorRef.current.getUndo());
+        undoController.invalidateForEntry(trackerId, dateString);
         const { entries: nextEntries } = await upsertHabitEntry(
           trackerId,
           dateString,
@@ -474,7 +467,7 @@ export default function App() {
         throw err;
       }
     },
-    [reportDbError]
+    [reportDbError, undoController]
   );
 
   // Quick check-in for today (reads persisted DB state atomically inside serialized tx)
@@ -492,14 +485,15 @@ export default function App() {
 
       try {
         const { entries: nextEntries, undoRecord } =
-          await checkInCoordinatorRef.current.checkIn(
+          await checkInCoordinator.checkIn(
             tracker,
             todayStr,
             moodOverride
           );
         setEntries(nextEntries);
-        setUndoState(undoRecord);
-        if (undoRecord) scheduleUndoBannerAutoHide();
+        if (undoRecord) {
+          undoController.show(undoRecord);
+        }
         setDbError(null);
 
         const nextMetrics = computeTrackerMetrics(tracker, nextEntries, activePrefs);
@@ -536,7 +530,7 @@ export default function App() {
         reportDbError(err, 'Unable to record check-in.');
       }
     },
-    [reportDbError, scheduleUndoBannerAutoHide, triggerCelebration]
+    [checkInCoordinator, reportDbError, triggerCelebration, undoController]
   );
 
   const handleStepCheckIn = useCallback(
@@ -546,16 +540,17 @@ export default function App() {
       const todayStr = getEffectiveTodayDate(rollover);
       try {
         const { entries: nextEntries, undoRecord } =
-          await checkInCoordinatorRef.current.step(tracker, todayStr, delta);
+          await checkInCoordinator.step(tracker, todayStr, delta);
         setEntries(nextEntries);
-        setUndoState(undoRecord);
-        if (undoRecord) scheduleUndoBannerAutoHide();
+        if (undoRecord) {
+          undoController.show(undoRecord);
+        }
         setDbError(null);
       } catch (err) {
         reportDbError(err, 'Unable to adjust today check-in count.');
       }
     },
-    [reportDbError, scheduleUndoBannerAutoHide]
+    [checkInCoordinator, reportDbError, undoController]
   );
 
   const handleBatchCompleteDue = useCallback(
@@ -566,10 +561,11 @@ export default function App() {
       const todayStr = getEffectiveTodayDate(rollover);
       try {
         const { completedCount, entries: nextEntries, undoRecord } =
-          await checkInCoordinatorRef.current.batchCheckIn(dueTrackers, todayStr);
+          await checkInCoordinator.batchCheckIn(dueTrackers, todayStr);
         setEntries(nextEntries);
-        setUndoState(undoRecord);
-        if (undoRecord) scheduleUndoBannerAutoHide();
+        if (completedCount > 0 && undoRecord) {
+          undoController.show(undoRecord);
+        }
         setDbError(null);
         if (completedCount > 0) {
           triggerCelebration(dueTrackers[0]?.accentColor, 'goal');
@@ -591,34 +587,23 @@ export default function App() {
         reportDbError(err, 'Unable to complete scheduled habits.');
       }
     },
-    [reportDbError, scheduleUndoBannerAutoHide, triggerCelebration]
+    [checkInCoordinator, reportDbError, triggerCelebration, undoController]
   );
 
   const handleUndoLastCheckIn = useCallback(async () => {
     try {
-      const result = await checkInCoordinatorRef.current.undo();
+      const result = await undoController.undo();
       if (!result) return;
-      if (undoTimerRef.current !== null) {
-        clearTimeout(undoTimerRef.current);
-        undoTimerRef.current = null;
-      }
       setEntries(result.entries);
-      setUndoState(checkInCoordinatorRef.current.getUndo());
       setDbError(null);
     } catch (err) {
-      setUndoState(checkInCoordinatorRef.current.getUndo());
       reportDbError(err, 'Unable to undo last check-in.');
     }
-  }, [reportDbError]);
+  }, [reportDbError, undoController]);
 
   const handleDismissUndo = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    checkInCoordinatorRef.current.clearUndo();
-    setUndoState(null);
-  }, []);
+    undoController.dismiss();
+  }, [undoController]);
 
   const handleSelectMoodToday = useCallback(
     async (emoji: string) => {
@@ -626,11 +611,7 @@ export default function App() {
       const rollover = parseInt(prefs.day_rollover_hour || '0', 10) || 0;
       const todayStr = getEffectiveTodayDate(rollover);
       try {
-        checkInCoordinatorRef.current.invalidateForEntry(
-          selectedTracker.id,
-          todayStr
-        );
-        setUndoState(checkInCoordinatorRef.current.getUndo());
+        undoController.invalidateForEntry(selectedTracker.id, todayStr);
         const { entries: nextEntries } = await toggleEntryMood(
           selectedTracker.id,
           todayStr,
@@ -642,7 +623,7 @@ export default function App() {
         reportDbError(err, 'Unable to save mood tag.');
       }
     },
-    [prefs.day_rollover_hour, reportDbError, selectedTracker]
+    [prefs.day_rollover_hour, reportDbError, selectedTracker, undoController]
   );
 
   // Focus Timer persistence & wall-clock background sync
@@ -668,8 +649,7 @@ export default function App() {
       const rollover = parseInt(prefsRef.current.day_rollover_hour || '0', 10) || 0;
       const todayStr = getEffectiveTodayDate(rollover);
       try {
-        checkInCoordinatorRef.current.invalidateForEntry(trackerId, todayStr);
-        setUndoState(checkInCoordinatorRef.current.getUndo());
+        undoController.invalidateForEntry(trackerId, todayStr);
         const { entries: nextEntries } = await completeFocusSessionAtomically({
           trackerId,
           dateString: todayStr,
@@ -690,7 +670,7 @@ export default function App() {
         throw err;
       }
     },
-    [reportDbError, triggerCelebration]
+    [reportDbError, triggerCelebration, undoController]
   );
 
   const syncRunningFocusSession = useCallback(async () => {
@@ -709,8 +689,7 @@ export default function App() {
         const totalMinutes = res.completions.reduce((sum, c) => sum + c.minutes, 0);
         const rollover = parseInt(prefsRef.current.day_rollover_hour || '0', 10) || 0;
         const todayStr = getEffectiveTodayDate(rollover);
-        checkInCoordinatorRef.current.invalidateForEntry(cur.trackerId, todayStr);
-        setUndoState(checkInCoordinatorRef.current.getUndo());
+        undoController.invalidateForEntry(cur.trackerId, todayStr);
 
         const persisted = await completeFocusSessionAtomically({
           trackerId: cur.trackerId,
@@ -772,7 +751,7 @@ export default function App() {
         );
       }
     }
-  }, [reportDbError, triggerCelebration]);
+  }, [reportDbError, triggerCelebration, undoController]);
 
   useEffect(() => {
     if (!focusSession.isRunning) return;
@@ -960,8 +939,7 @@ export default function App() {
 
   const handleDeleteTracker = async (tracker: Tracker) => {
     try {
-      checkInCoordinatorRef.current.invalidateForEntry(tracker.id);
-      setUndoState(checkInCoordinatorRef.current.getUndo());
+      undoController.invalidateForEntry(tracker.id);
       const { trackers: nextList, entries: nextEntries } =
         await deleteTrackerAndEntries(tracker.id);
       setTrackers(nextList);
@@ -1142,11 +1120,7 @@ export default function App() {
     async (entry: HabitEntry) => {
       if (entry.id === undefined) return;
       try {
-        checkInCoordinatorRef.current.invalidateForEntry(
-          entry.trackerId,
-          entry.dateString
-        );
-        setUndoState(checkInCoordinatorRef.current.getUndo());
+        undoController.invalidateForEntry(entry.trackerId, entry.dateString);
         const { entries: nextEntries } = await deleteHabitEntry(entry.id);
         setEntries(nextEntries);
         setDbError(null);
@@ -1155,7 +1129,7 @@ export default function App() {
         throw err;
       }
     },
-    [reportDbError]
+    [reportDbError, undoController]
   );
 
   const undoBannerProp = useMemo(
@@ -1473,11 +1447,10 @@ export default function App() {
                 );
                 if (existing?.id === undefined) return;
                 try {
-                  checkInCoordinatorRef.current.invalidateForEntry(
+                  undoController.invalidateForEntry(
                     dayDetailTarget.tracker.id,
                     dayDetailTarget.dateString
                   );
-                  setUndoState(checkInCoordinatorRef.current.getUndo());
                   const { entries: nextEntries } = await deleteHabitEntry(existing.id);
                   setEntries(nextEntries);
                   setDbError(null);
@@ -1507,11 +1480,7 @@ export default function App() {
               entries={entries}
               onSaveJournal={async (ds, notes) => {
                 try {
-                  checkInCoordinatorRef.current.invalidateForEntry(
-                    selectedTracker.id,
-                    ds
-                  );
-                  setUndoState(checkInCoordinatorRef.current.getUndo());
+                  undoController.invalidateForEntry(selectedTracker.id, ds);
                   const { entries: nextEntries } = await saveJournalEntry(
                     selectedTracker.id,
                     ds,
